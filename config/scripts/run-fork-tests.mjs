@@ -23,6 +23,8 @@ export const FORK_TEST_FILTERS = [
   'src/main/runtime/runtime-command-automation-owner.test.ts',
   'config/scripts/automation-command-ci.test.mjs',
   'src/main/codex-routing/codex-engine-request-recovery.test.ts',
+  'src/main/codex-routing/codex-engine-recovery-gate.test.ts',
+  'src/main/codex-routing/codex-engine-recovery-isolation.test.ts',
   'src/main/codex-routing/codex-replay-http-server.test.ts',
   'src/main/codex-routing/codex-routing-429-diagnostic.test.ts',
   'src/main/codex-routing/codex-routing-failure.test.ts',

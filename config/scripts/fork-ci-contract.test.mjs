@@ -70,12 +70,18 @@ describe('fork CI safety and required checks', () => {
     for (const path of [
       'src/main/codex-routing/codex-routing-http-server.test.ts',
       'src/main/codex-routing/codex-engine-request-recovery.test.ts',
+      'src/main/codex-routing/codex-engine-recovery-gate.test.ts',
+      'src/main/codex-routing/codex-engine-recovery-isolation.test.ts',
       'src/main/gitlab/gitlab-native-profile-import.test.ts',
       'src/main/runtime/project-task-policy.test.ts',
+      'src/main/runtime/project-task-session-owner.test.ts',
+      'src/main/runtime/project-task-session-recovery.test.ts',
       'src/renderer/src/components/automations/AutomationsPage.command-navigation.test.tsx',
       'src/renderer/src/components/settings/RemoteGlabProfileImport.test.tsx',
       'src/renderer/src/components/sidebar/CloneNetworkAccountPicker.remote-import.test.tsx',
       'src/renderer/src/components/task-page/ProjectTaskDelegationControls.test.tsx',
+      'src/renderer/src/components/task-page/ProjectTaskRecovery.test.tsx',
+      'src/renderer/src/components/task-page/ProjectTaskConfirm.test.tsx',
       'src/renderer/src/components/task-page-provider-repo-selection.test.tsx',
       'config/scripts/packaged-codex-replay-engine.test.mjs'
     ]) {

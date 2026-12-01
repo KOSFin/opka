@@ -2,6 +2,8 @@
 
 ## Статус и следующий шаг
 
+Текущий checkpoint выпуска стабильности (2026-12-02T03:05:15+05:00): run `run_0cac3e9c45db`, база `6b084db3a7167aa518eecd81f59e81e40b09d71d` повторно совпала с GitHub main. Роутер `052e8b44093841111b14cd42640163c1ffc90a7d` объединён с карточками `324799b256a2c7c0488314d66180b029087d2509` (cherry-pick `a6d2fabdb33453cb02389712cced1171e1873e39`, исходники совпали); оба исполнителя освобождены. Независимое чтение объединения, адресные тесты, Node/Web, мобильный web и адресная типизация Desktop-сценария пройдены. Приёмка `task_4af7a4e97487` сохраняет открытыми exact-head CI, полные мобильные типы/type-aware lint, actual Desktop/Android, mixed-host/outage и live-provider gates; для live-проверки запрошен только идентификатор не корпоративного тестового профиля, ответ ещё не получен. Следующий шаг — коммит интеграции и один обычный PR через существующий pipeline, без дублирующих тяжёлых запусков. Установка рабочего runtime только в согласованное окно. Прежний checkpoint ниже сохранён как контекст предыдущего выпуска.
+
 На 2026-10-26 20:47 +05:00: PR#6 опубликован, delivery заблокирован до нового exact-head зелёного aggregate. Первый CI нашёл раннюю активацию New chat; исправление7cf0f43 проверено локально2299tests и navigation3repeats. Второй CI40350950797 прошёл navigation, но actual Codex contract отказал до запуска агента: npm shim находится вне read-only sandbox allowlist. Точно воспроизведено локально exit71; CI выбирает pinned native binary, boundary разрешает только этот exact executable, не его каталог. Account-free native contract passed15.5s, unit9passed, full/types/quality повторяются. Ранее явно согласованный единственный реальный model turn passed1.2m, phase=review/attempts1/reportSaved=true до/после restart; новых model turns нет. Merge/release ещё не выполнялись. Рабочие приложения, глобальный CLI и оба сервера не менялись.
 
 ## План и границы
@@ -114,3 +116,79 @@ Engram, дизайн, рабочая Orca, оба сервера, глобаль
 
 - Full direct fork221filespassed/2skipped,2300testspassed/54skipped80.39s. Node17227/CLI3049/Web15300 types passed, quality35files/7categories0new, E2E222/max-lines4 ratchets unchanged. Direct lint-staged oxlint/React Doctor/oxfmt passed; новой product/runtime правки после успешной модели нет, меняются только fixture/CI и regression coverage.
 - Published head после этого commit должен заново пройти полный PR workflow; старый run40350950797 содержит failed required electron и не разрешает merge даже при успехе installer jobs. Никаких установок/серверных операций/модельных turns.
+
+### 2026-12-02T01:16:46+05:00 Stability release coordination started
+
+- User authorized isolated stability development on new host: native run `run_0cac3e9c45db`, clean base `6b084db3a7167aa518eecd81f59e81e40b09d71d` verified against origin/main. Original dirty checkout preserved.
+- Independent A/card and B/router tasks and worktrees created; B dispatch `ctx_70a5abccc1c8` started, A queued for memory. Installed root helper limits differ from plan target, guards unchanged; one admitted heavy check at a time. Diagnostic patch applicability passed in separate B tree, not yet functional acceptance.
+- Followup backlog and dependent combined acceptance recorded. Next: supervise router, review narrowly, then launch card worker after resources release; candidate only from accepted fixes. No deployment, runtime upgrade, old-host or corporate-project tests. Local checkpoint contains receipts and remaining gates.
+
+### 2026-12-02T01:51:21+05:00 Router isolation accepted; card worker next
+
+- Native B dispatch settled successfully with commit `052e8b44093841111b14cd42640163c1ffc90a7d`: mandatory third chat red/green, accepted request retained once, 32 independent synthetic chats, restart/exclusive-boundary regressions. Independent review removed a persistent global failure-phase fence before acceptance.
+- Applicable targeted evidence88tests via reuse; Node types17896files passed before final diagnostic-only reduction; final normal hooks passed. Full type-aware changed lint pressure-stalled under2GiB without OOM and remains required in existing CI. No duplicate full suites or increased limits.
+- B worker released and archived before A start. Card review identified reusable owner release and missing recovery RPC; metadata-only read of four named live triggers confirmed document-event guards absent in source. No active DB writes or task/auth row reads. Next: A product recovery/authority/history, then combined candidate acceptance. No source publication or runtime installation.
+
+## 2026-12-02T02:03:56+05:00
+
+A added guarded trigger upgrade after exact replay red; reported removal of absent-tab exit inference and incarnation-first terminal proof. Explicit operator authority transfer for unverifiable legacy attempts preserves honest status; checkpoint archived before next claim. Desktop/mobile controls and tests evolving; second native read-only review requested including DB table classification. Impeccable harden scope preserves existing visual system; no visible app or production writes.
+
+## 2026-12-02T02:06:26+05:00
+
+Second read-only review accepts A status proof and operator authority transfer fixes. Required classification of project_task_session_owners in native cleanup allowlist and WSL storage dispositions sent before final commit. Additional claim-contention evidence requested with two valid live callers, rather than one certified-exited caller. Prepared two exact B fallback test inventory entries plus CI-contract assertion in coordinator tree; tests await integration and admitted slot. No workflow changes or CI dispatch.
+
+## 2026-12-02T02:08:26+05:00
+
+Coordinator branch fast-forwarded to exact accepted B commit052e8b44093841111b14cd42640163c1ffc90a7d, preserving journal and own CI inventory edits. Saved pre-integration patch locally; no unrelated changes. A independent final checks still pending. Reused admitted runner adapted for combined candidate source digest and local command/resource receipts.
+
+## 2026-12-02T02:11:50+05:00
+
+A source milestone msg_ad12496fd8d0: trigger upgrade, explicit transfer/release, frozen proof, checkpoint archive, Desktop/mobile confirmation, blocker/revision display and RPC catalog implemented. Added owners allowlist/WSL dispositions, malformed identity verdict, two-valid-live-claimants and old-owner progress/complete tests. Admitted acceptance opka-dev-job-7b567b8b2f29.service active; mobile/lint/types sequential afterwards. Final read-only review requested; no final A settlement or rendered runtime acceptance yet.
+
+## 2026-12-02T02:14:41+05:00
+
+A acceptance passed28files/171tests in116.96s, peak1360646144bytes, high/max/OOM0; receipt inspected. A extracted identity helper for max-lines and added stale-target tests after this snapshot; affected delta still needs checking. Subsequent admission refused due unrelated active global heavy job, not test failure; later active helper-unit census empty and worker signalled to resume through helper. Coordinator reserves no heavy slot while A finishes planned checks.
+
+## 2026-12-02T02:19:26+05:00
+
+A delta passed6files/50tests after max-lines caller extraction and actual Desktop parent target-change tests. Coordinator compared extracted taskSessionCaller body to base ignoring whitespace: identical. Existing mobile rendered fixture had no attempts, so cannot prove new UI; requested extension in same existing test/job for unknown-owner cancel/transfer/exact target and unsupported host. Desktop native rendered proof remains pending, no claim of untouched CI exercising new recovery. Further source concern sent: pending mobile RPC followed by generation/disconnect can latch busy due guarded finally; require bounded deferred-response regression. Duplicate mobile blocker notice also sent for removal. A remains unaccepted until final delta/checks.
+
+## 2026-12-02T02:26:05+05:00
+
+H prepared Desktop operator-recovery acceptance by extending only the existing ordinary inherited-env variant in fork-packaged-tasks.spec.ts and its existing terminal fixture: real injected claim/checkpoint, hidden app restart, UI inspect/Cancel/Escape/explicit Confirm, Ready, second terminal continuation retaining owner-release coverage, then persisted report. No new job or model/account use. Independent read-only review found no source blocker; exact existing pr.yml includes spec with one worker. This source fixture does not establish a particular live/exited/unverifiable verdict or actual rendered pass until executed. A reports headless mobile old-host cases green but post-confirm rendering failure under investigation; preserved diagnostics, no green claim. Final A checks/commit pending.
+
+## 2026-12-02T02:28:04+05:00
+
+A mobile rendered recovery final passed4cases phone/tablet, peak1799614464bytes, high/max/OOM0. Earlier post-confirm failure was test expectation: refresh navigates to board correctly; assertion now checks Planned/Ready board then reopened released attempt, exact RPC captured. Coordinator visually inspected phone confirmation (Cancel selected, honest unverifiable warning) and tablet released state; no blocking visual issue. Source mobile tests passed previously; deferred reconnect/summary delta still to qualify. A tc:node now running serialized; no coordinator heavy competition. Desktop H source reviewed but not rendered locally.
+
+## 2026-12-02T02:30:42+05:00
+
+A tc:node failed3type errors/2files after199.93s, checked17901files, peak1704718336bytes/high/max/OOM0. Inspected diagnostics: two mock hostId literal type widenings and nullable terminalHandle capture. Worker correction/node-only retry required, no suppression/cap increase or unrelated repeated tests. Passing final backend delta16tests and mobile rendered4cases retained.
+
+## 2026-12-02T02:40:48+05:00
+
+A renderer types passed (tc-web peak1225322496bytes); deferred mobile reconnect passed (peak233476096). H Desktop scenario now additionally accepts saved result with empty optional note via correctly focused Confirm/Enter, verifies Done immediately and after hidden restart with report persistence; independent source review accepted this delta, actual E2E remains pending CI. Requested text-only identification of a dedicated noncorporate personal test profile for one isolated live Codex health request; no credential contents requested and no live test started. Missing profile selection does not block source checks/candidate preparation; never infer corporate safety from elapsed silence.
+
+## 2026-12-02T02:42:19+05:00
+
+A mobile JavaScript tsc exhausted configured1400MiB JS heap (exit134), peak1697517568bytes with cgroup high/max/OOM0 and no source diagnostics. No repeated JS run or cap increase. Existing repo native compiler path selected under same2048MiB admission, GOMEMLIMIT1000MiB/GOMAXPROCS1. Admission briefly refused due unrelated unit73d1cee91418; it completed successfully and was not interfered with, after which native mobile test ratchet was admitted. Production/test compiler coverage and exact receipt still pending, then node retry/lint/hooks.
+
+### 2026-12-02T02:46:59+05:00 Stability release — mobile compiler resource layer
+
+- A native mobile full ratchet pressure-stalled under unchanged2GiB cap: unit29d353, peak1939177472bytes, high439102/max0/OOM0, CPU375.6s(system330.5/user45.1), no source diagnostics. Worker independently escalated and coordinator instructed stop only own verified compiler, retain receipt and narrow; full mobile gate deferred to existing CI if necessary. No third full attempt/cap increase or interference with other jobs. A node corrected retry/lint/hooks still pending; B accepted, H fixture source reviewed but actual Desktop execution pending.
+
+### 2026-12-02T02:51:40+05:00 Stability release — targeted mobile types
+
+- Targeted native mobile types passed with four changed files/test, real transitive dependencies and explicit installed Node ambient context; receipt0290fbb1763c peak1375973376bytes, high/max/OOM0. First targeted config lacked Node ambient context and reported those transitive declarations; preserved without source edits/suppression. Full mobile gate remains unqualified. Corrected Node-only recheck50fc3e861bf9 now admitted, no passing prior suite reruns. Next source commit/settlement then integration.
+
+### 2026-12-02T02:59:33+05:00 Stability release — A source settlement
+
+- Accepted A source settlement msg94b560e9c2c4/task_bcd22a32b383/ctx_a3c4fe79d2a5: commit324799b256a2c7c0488314d66180b029087d2509, parent6b084, tree815f1bfbd4d61e44083f6fbb8fdccac86eb0acc8, exact36file digest172b1e3a0fb42c5d278a722c8952005a98e88f54d23deacde35a4bc797946bc4 independently verified and tracked source clean. Normal hook passed after equivalent prefer-template test string fix, no bypass; native lint corrected import and static design detector clean. Report/receipts/screenshots copied cards-final-evidence. Native worker-release closed exact owned terminal and archived transcript before ack. Full A release gates explicitly remain pending; this is source-ready integration, not installed/published acceptance.
+
+### 2026-12-02T03:02:47+05:00 Stability release — combined source review
+
+- A cherry-picked onto B as a6d2fabdb33453cb02389712cced1171e1873e39; exact A36file digest matched before reapplying five owned edits. Install passed4.5s/peak470335488bytes. CI contract/runner/selection passed3files78tests/6.29s peak444145664bytes, no pressure/OOM. Independent combined read-only review found no source blocker: B intact, A source intact, fallback union includes both new B tests and A recovery families, existing Desktop fixture in unchanged pr.yml/no new jobs. Bounded GitHub main recheck remains6b084, no existing candidate PR. Targeted E2E config first omitted existing runtime-types global declaration,13__store errors in unchangedhelpers; no source edit, existing declaration added to corrected local config, admitted51582938bed2. Removed only two pyc outputs created by own CI-contract command, after names/times verified.
+
+### 2026-12-02T03:05:15+05:00 Stability release — integration validation
+
+- Combined integration checks passed sequentially under2GiB helper: CI contract/runner/selection78tests; E2E targeted3074files/8.19s peak501280768bytes after matching canonical tests-before-env global declaration order; CJS fixture syntax2strings peak53624832; Playwright --list registeredall4existingvariants/no app launch peak262705152; native lint4files0findings peak274882560. All final checks high/max/OOM0. Earlier two local narrow-config failures retained: missing existing global__store declaration, then declaration order conflict; no product/baseline edits or suppression. Independent combined source-only review clear. Normal integration commit/hooks next, then one ordinary PR through existing full workflow; actual Desktop/Android/live-provider/mixed-host/outage release gates still open.

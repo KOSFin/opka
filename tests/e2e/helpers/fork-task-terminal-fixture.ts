@@ -30,9 +30,13 @@ try {
   let attempt = call('claim', ...identity).attempt.id
   assert.equal(call('claim', ...identity).attempt.id, attempt)
   let args = [...identity, '--attempt', attempt]
-  let expectedAttempts = 1
+  let expectedAttempts = mode === 'continue-transfer' ? 2 : 1
   call('progress', ...args, '--checkpoint', 'Synthetic terminal fixture: next save report')
-  if (mode === 'release') {
+  if (mode === 'await-transfer') {
+    writeFileSync('claimed.json', JSON.stringify({attempt, claimed:true}))
+    return
+  }
+  if (mode === 'release' || mode === 'continue-transfer') {
     const released = call('progress', ...args, '--checkpoint', 'Explicit handoff, no process stop', '--release')
     assert.equal(released.workflow.phase, 'ready')
     const previous = attempt
@@ -41,7 +45,7 @@ try {
     assert.notEqual(attempt, previous)
     assert.throws(() => call('progress', ...priorArgs, '--checkpoint', 'Stale attempt must not write'))
     args = [...identity, '--attempt', attempt]
-    expectedAttempts = 2
+    expectedAttempts += 1
   }
   if (mode === 'pause') {
     writeFileSync('claimed.json', JSON.stringify({attempt, claimed:true}))

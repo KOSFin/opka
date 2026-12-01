@@ -44,13 +44,17 @@ async function rpc(page: Page, method: string, params: Record<string, unknown>) 
   return reply.result
 }
 
-async function openReport(page: Page, afterRestart = false) {
+async function openTask(page: Page, afterRestart = false) {
   if (afterRestart) {
     await closeRestoredProjectTaskDetail(page, 'Packaged task smoke', 'Packaged task project')
   }
   await page.getByText('Tasks', { exact: true }).first().click()
   await selectTaskProject(page, /Packaged task project/)
   await page.getByRole('button', { name: /Packaged task smoke/ }).click()
+}
+
+async function openReport(page: Page, afterRestart = false) {
+  await openTask(page, afterRestart)
   await page.getByRole('button', { name: 'Reports & notes', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Task reports and notes' })).toContainText(
     'Terminal CLI lifecycle checked'
@@ -180,11 +184,12 @@ for (const managedLaunch of [true, false]) {
         )
         const fixturePath = [bin, dirname(process.execPath), process.env.PATH ?? ''].join(delimiter)
         const pauseOwner = !managedLaunch && filteredCommands
+        const operatorTransfer = !managedLaunch && !filteredCommands
         const args = [
           script,
           cli,
           session.userDataDir,
-          ...(pauseOwner ? ['pause'] : !managedLaunch ? ['release'] : [])
+          ...(pauseOwner ? ['pause'] : operatorTransfer ? ['await-transfer'] : [])
         ]
           .map(quotePosixShell)
           .join(' ')
@@ -210,6 +215,55 @@ for (const managedLaunch of [true, false]) {
           command
         })
         const receiptPath = join(root, 'receipt.json')
+        if (operatorTransfer) {
+          await expect
+            .poll(() => existsSync(join(root, 'claimed.json')), { timeout: 45000 })
+            .toBe(true)
+          await session.close(app)
+          app = undefined
+          launched = await session.launch(options)
+          app = launched.app
+          page = launched.page
+          await rpc(page, 'terminal.list', {})
+          await openTask(page)
+          await page.getByRole('button', { name: 'Activity', exact: true }).click()
+          await page.getByRole('button', { name: 'Inspect task owner', exact: true }).click()
+          const recover = page.getByRole('button', {
+            name: /^(Transfer task authority|Release exited attempt)$/
+          })
+          await recover.click()
+          const confirmation = page.getByRole('dialog', {
+            name: /^(Transfer task authority|Release exited attempt)$/
+          })
+          await expect(confirmation).toContainText('Its process is not stopped')
+          await expect(
+            confirmation.getByRole('button', { name: 'Cancel', exact: true })
+          ).toBeFocused()
+          await page.screenshot({ path: testInfo.outputPath('task-transfer-before.png') })
+          await page.keyboard.press('Escape')
+          await expect(confirmation).toBeHidden()
+          await expect(recover).toBeVisible()
+          await recover.click()
+          await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click()
+          await expect(confirmation).toBeHidden()
+          await expect(page.getByText('Task information · ready', { exact: true })).toBeVisible()
+          await page.screenshot({ path: testInfo.outputPath('task-transfer-after.png') })
+          await page
+            .getByRole('dialog', { name: 'Packaged task smoke', exact: true })
+            .getByRole('button', { name: 'Close', exact: true })
+            .click()
+          const continuation = [script, cli, session.userDataDir, 'continue-transfer']
+            .map(quotePosixShell)
+            .join(' ')
+          await rpc(page, 'terminal.create', {
+            worktree,
+            title: 'Synthetic transferred task continuation (no model)',
+            presentation: 'background',
+            env: { PATH: fixturePath },
+            startupCommandDelivery: 'shell-ready',
+            command: `${quotePosixShell(process.execPath)} ${continuation}`
+          })
+        }
         if (pauseOwner) {
           await expect
             .poll(() => existsSync(join(root, 'claimed.json')), { timeout: 45000 })
@@ -244,11 +298,28 @@ for (const managedLaunch of [true, false]) {
         await page.screenshot({ path: testInfo.outputPath('packaged-task-report.png') })
         await page.getByRole('button', { name: 'Activity', exact: true }).click()
         await expect(page.getByRole('heading', { name: 'Recorded runtime events' })).toBeVisible()
+        if (operatorTransfer) {
+          await page.getByRole('button', { name: 'Accept result', exact: true }).click()
+          const decision = page.getByRole('dialog', { name: 'Accept reviewed result', exact: true })
+          await expect(decision.getByRole('textbox', { name: 'Comment (optional)' })).toHaveValue(
+            ''
+          )
+          await expect(decision.getByRole('button', { name: 'Confirm', exact: true })).toBeFocused()
+          await page.keyboard.press('Enter')
+          await expect(decision).toBeHidden()
+          await expect(page.getByText('Task information · done', { exact: true })).toBeVisible()
+          await page.screenshot({ path: testInfo.outputPath('task-transfer-done.png') })
+        }
         await session.close(app)
         app = undefined
         launched = await session.launch(options)
         app = launched.app
         await openReport(launched.page, true)
+        if (operatorTransfer) {
+          await expect(
+            launched.page.getByText('Task information · done', { exact: true })
+          ).toBeVisible()
+        }
         expect(
           await app.evaluate(({ BrowserWindow }) =>
             BrowserWindow.getAllWindows().some((window) => window.isVisible())
