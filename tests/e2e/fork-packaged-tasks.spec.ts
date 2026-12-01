@@ -239,7 +239,17 @@ for (const managedLaunch of [true, false]) {
           await expect(
             confirmation.getByRole('button', { name: 'Cancel', exact: true })
           ).toBeFocused()
-          await page.screenshot({ path: testInfo.outputPath('task-transfer-before.png') })
+          await expect
+            .poll(() =>
+              confirmation
+                .locator('[data-slot="dialog-description"]')
+                .evaluate((element) => element.scrollWidth <= element.clientWidth)
+            )
+            .toBe(true)
+          await page.screenshot({
+            path: testInfo.outputPath('task-transfer-before.png'),
+            animations: 'disabled'
+          })
           await page.keyboard.press('Escape')
           await expect(confirmation).toBeHidden()
           await expect(recover).toBeVisible()
@@ -247,7 +257,10 @@ for (const managedLaunch of [true, false]) {
           await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click()
           await expect(confirmation).toBeHidden()
           await expect(page.getByText('Task information · ready', { exact: true })).toBeVisible()
-          await page.screenshot({ path: testInfo.outputPath('task-transfer-after.png') })
+          await page.screenshot({
+            path: testInfo.outputPath('task-transfer-after.png'),
+            animations: 'disabled'
+          })
           await page
             .getByRole('dialog', { name: 'Packaged task smoke', exact: true })
             .getByRole('button', { name: 'Close', exact: true })
@@ -308,7 +321,10 @@ for (const managedLaunch of [true, false]) {
           await page.keyboard.press('Enter')
           await expect(decision).toBeHidden()
           await expect(page.getByText('Task information · done', { exact: true })).toBeVisible()
-          await page.screenshot({ path: testInfo.outputPath('task-transfer-done.png') })
+          await page.screenshot({
+            path: testInfo.outputPath('task-transfer-done.png'),
+            animations: 'disabled'
+          })
         }
         await session.close(app)
         app = undefined

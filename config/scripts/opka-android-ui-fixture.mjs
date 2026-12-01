@@ -20,6 +20,7 @@ import {
   HeadlessPairedRuntimeStartupDiagnosticBuffer
 } from '../../tests/e2e/helpers/headless-paired-runtime-serve-readiness.ts'
 import { currentTarget } from './server-build-target.mjs'
+import { prepareAndroidTaskRecoveryFixture } from './opka-android-task-recovery-fixture.mjs'
 
 if (process.platform !== 'linux' || process.env.CI !== 'true') {
   throw new Error('This fixture runs only on an isolated Linux CI runner')
@@ -81,6 +82,7 @@ const stderr = new HeadlessPairedRuntimeStartupDiagnosticBuffer()
 child.stderr.on('data', (chunk) => stderr.append(chunk))
 let ownedReadyFile = false
 let closing = false
+let recoveryTerminal = null
 const watchdog = setTimeout(() => void close(1), 15 * 60_000)
 async function close(code) {
   if (closing) {
@@ -88,6 +90,26 @@ async function close(code) {
   }
   closing = true
   clearTimeout(watchdog)
+  if (recoveryTerminal) {
+    try {
+      const reply = await new RuntimeClient(profile, 15_000, null, null).call('terminal.close', {
+        terminal: recoveryTerminal
+      })
+      if (!reply.ok) {
+        throw new Error('Synthetic terminal close was refused')
+      }
+      z.object({
+        close: z.object({
+          handle: z.literal(recoveryTerminal),
+          ptyKilled: z.literal(true),
+          ptyStopVerdict: z.never().optional()
+        })
+      }).parse(reply.result)
+    } catch {
+      process.stderr.write('Could not confirm cleanup of the synthetic recovery terminal.\n')
+      code = 1
+    }
+  }
   child.kill('SIGTERM')
   if (child.exitCode === null) {
     await Promise.race([
@@ -229,6 +251,25 @@ try {
       goal: 'Verify the synthetic UI without agents or network services.'
     })
   })
+  const operator = pairMobileClient({
+    pairingUrl: encodePairingOffer({ ...decoded, endpoint: loopback.toString() })
+  })
+  let recoveryTask
+  try {
+    recoveryTask = await prepareAndroidTaskRecoveryFixture({
+      call,
+      operator,
+      projectRoot,
+      profile,
+      worktree,
+      executionHostId: target.executionHostId,
+      onTerminal: (handle) => {
+        recoveryTerminal = handle
+      }
+    })
+  } finally {
+    operator.dispose()
+  }
   const catalog = z
     .object({ projects: z.array(z.object({ name: z.string(), selector: z.string() })) })
     .parse(await call('projectTask.catalog'))
@@ -254,7 +295,8 @@ try {
         transport: 'loopback through emulator10.0.2.2',
         projectName: project.name,
         repos: ['client', 'service'],
-        tasks: ['Native QA starter'],
+        tasks: ['Native QA starter', recoveryTask.title],
+        genuineTerminalTaskOwner: true,
         accountCredentialsSeeded: false,
         providerNetworkAccessNeeded: false
       },
@@ -264,7 +306,12 @@ try {
   )
   writeFileSync(
     readyFile,
-    JSON.stringify({ schema: 1, pairingUrl: offer.pairingUrl, projectName: project.name }),
+    JSON.stringify({
+      schema: 1,
+      pairingUrl: offer.pairingUrl,
+      projectName: project.name,
+      recoveryTask
+    }),
     { mode: 0o600, flag: 'wx' }
   )
   ownedReadyFile = true

@@ -54,9 +54,11 @@ def label_matches(node, label, contains=False):
     return any(label.casefold() in value.casefold() if contains else label == value for value in labels)
 
 
-def actionable_match(root, label, contains=False):
+def actionable_match(root, label, contains=False, last=False):
     parents = {child: parent for parent in root.iter() for child in parent}
-    for node in sorted(root.iter('node'), key=lambda item: item.get('clickable') != 'true'):
+    nodes = list(root.iter('node'))
+    for node in sorted(nodes[::-1] if last else nodes,
+                       key=lambda item: item.get('clickable') != 'true'):
         if not label_matches(node, label, contains):
             continue
         candidate = None
@@ -126,21 +128,22 @@ def main():
                               '/sdcard/opka-ui-journey.xml', time.monotonic() + 10)
         return root
 
-    def find(label, timeout=25, contains=False, actionable=False, editable=False, reveal_forward=None):
+    def find(label, timeout=25, contains=False, actionable=False, editable=False, reveal_forward=None,
+             last=False):
         def resolve(root):
             if editable:
                 return editable_task_field(root, label)
             if actionable:
-                return actionable_match(root, label, contains)
+                return actionable_match(root, label, contains, last)
             return next((node for node in root.iter('node') if label_matches(node, label, contains)
                          and node.get('enabled', 'true') == 'true'), None)
         return find_visible(tree, resolve, label, timeout,
                             lambda *gesture: command('shell', 'input', 'swipe', *gesture),
                             reveal_forward=reveal_forward, actionable=actionable)
 
-    def tap(label, contains=False, editable=False, reveal_forward=None):
+    def tap(label, contains=False, editable=False, reveal_forward=None, last=False):
         node = find(label, contains=contains, actionable=True, editable=editable,
-                    reveal_forward=reveal_forward)
+                    reveal_forward=reveal_forward, last=last)
         numbers = list(map(int, re.findall(r'\d+', node.get('bounds', ''))))
         if len(numbers) != 4:
             raise AssertionError(f'No touch bounds for {label!r}')
@@ -264,8 +267,36 @@ def main():
         tap(f"Open {fixture['projectName']} / Project session")
         find('Native QA edited card', contains=True)
         capture('10-board-reopened')
+        recovery = fixture['recoveryTask']
+        tap(recovery['title'], contains=True)
+        find(recovery['attempt'], contains=True, reveal_forward=True)
+        tap('Inspect task owner', reveal_forward=True)
+        find('Owner:', contains=True, reveal_forward=True)
+        tap('Transfer task authority', reveal_forward=True)
+        find('Transfer task authority?')
+        find('Its process is not stopped', contains=True)
+        capture('11-owner-transfer-before')
+        tap('Cancel')
+        find('In progress', reveal_forward=False)
+        find('Inspect task owner', reveal_forward=True)
+        tap('Transfer task authority', reveal_forward=True)
+        find('Transfer task authority?')
+        tap('Transfer task authority', last=True)
+        find('Add project task')
+        tap(recovery['title'], contains=True)
+        find('Planned')
+        find('Released for continuation', reveal_forward=True)
+        find(recovery['attempt'], contains=True, reveal_forward=True)
+        capture('12-owner-transfer-after')
+        host_list()
+        tap('Tasks')
+        tap(f"Open {fixture['projectName']} / Project session")
+        tap(recovery['title'], contains=True)
+        find('Released for continuation', reveal_forward=True)
+        capture('13-owner-transfer-reopened')
         report = {'schema': 1, 'steps': steps, 'realCandidateApk': True, 'realSyntheticHost': True,
                   'normalMobilePairing': True, 'credentialsInjected': False,
+                  'genuineTerminalOwnerTransferred': True,
                   'limits': ['No paid model/provider login was used.',
                              'This native run does not prove populated account quotas or GitLab MR provider integration.',
                              'Emulator CPU/PSS/gfxinfo do not measure physical battery life.']}

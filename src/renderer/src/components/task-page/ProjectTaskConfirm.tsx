@@ -62,7 +62,7 @@ export function ProjectTaskConfirm({
       >
         <DialogHeader>
           <DialogTitle>{action?.title}</DialogTitle>
-          <DialogDescription>{action?.description}</DialogDescription>
+          <DialogDescription className="break-words">{action?.description}</DialogDescription>
         </DialogHeader>
         {action?.reason && (
           <Textarea
