@@ -1,3 +1,4 @@
+import { ProjectTaskRecovery } from './ProjectTaskRecovery'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -122,7 +123,7 @@ export function ProjectTaskAttempts({
       {workflow.attempts.map((attempt) => (
         <div key={attempt.id} className="space-y-2 rounded-md border p-3 text-sm">
           <p className="break-all">
-            {attempt.session ? 'Existing chat attempt' : attempt.nativeTaskId} ·{' '}
+            {attempt.session ? `Existing chat attempt ${attempt.id}` : attempt.nativeTaskId} ·{' '}
             {attempt.session?.released
               ? 'released for continuation'
               : attempt.nativeStatus === 'ready' && attempt.session
@@ -147,6 +148,18 @@ export function ProjectTaskAttempts({
               Report: {attempt.session.reportPath} · open Reports & notes
             </p>
           )}
+          {attempt.session &&
+            !attempt.session.released &&
+            attempt.nativeStatus !== 'completed' &&
+            !attempt.session.reportPath && (
+              <ProjectTaskRecovery
+                key={JSON.stringify([client, task.revision, attempt.id])}
+                client={client}
+                task={task}
+                attempt={attempt}
+                refresh={refresh}
+              />
+            )}
           {attempt.dispatchId && (
             <div className="flex gap-2">
               <Button

@@ -1,5 +1,11 @@
+import {
+  inspectProjectTaskSession,
+  releaseProjectTaskSession
+} from '../../project-task-session-recovery'
 import { defineMethod } from '../core'
 import {
+  ProjectTaskSessionInspect,
+  ProjectTaskSessionRelease,
   ProjectTaskClaim,
   ProjectTaskProgress,
   ProjectTaskComplete,
@@ -16,6 +22,18 @@ import { taskDocuments } from '../../../project-tasks/task-documents'
 import { resolveProjectTaskWorkspace } from '../../project-task-workspaces'
 
 export const PROJECT_TASK_SESSION_METHODS = [
+  defineMethod({
+    name: 'projectTask.inspectSession',
+    permission: 'workspace',
+    params: ProjectTaskSessionInspect,
+    handler: inspectProjectTaskSession
+  }),
+  defineMethod({
+    name: 'projectTask.releaseSession',
+    permission: 'workspace',
+    params: ProjectTaskSessionRelease,
+    handler: releaseProjectTaskSession
+  }),
   defineMethod({
     name: 'projectTask.agentSettings',
     permission: 'workspace',

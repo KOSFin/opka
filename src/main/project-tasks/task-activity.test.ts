@@ -34,6 +34,39 @@ async function fixture() {
   return { root, db, store, task }
 }
 describe('committed project task activity', () => {
+  it('replays a prior revision and path without duplicate document events under UPSERT', async () => {
+    const { root, db, store, task } = await fixture()
+    const count = () => db.db.prepare('SELECT COUNT(*) AS n FROM project_task_events').get()?.n
+    const before = count()
+    store.register('project-fixture', root, { ...task, revision: 'f'.repeat(64) })
+    expect(() => store.register('project-fixture', root, task)).not.toThrow()
+    expect(count()).toBe(Number(before) + 1)
+    store.register('project-fixture', root, { ...task, path: 'tasks/renamed/task.md' })
+    expect(() => store.register('project-fixture', root, task)).not.toThrow()
+    expect(count()).toBe(Number(before) + 2)
+  })
+
+  it('upgrades an existing unguarded trigger at reopen and retains prior history', async () => {
+    const { root, db, store, task } = await fixture()
+    db.db.exec(`DROP TRIGGER trg_project_task_document_changed;
+      CREATE TRIGGER trg_project_task_document_changed AFTER UPDATE OF current_revision,document_path ON project_task_items
+      WHEN OLD.current_revision<>NEW.current_revision OR OLD.document_path<>NEW.document_path
+      BEGIN INSERT OR IGNORE INTO project_task_events(event_key,project_id,task_id,revision,kind,detail)
+      VALUES ('document:' || NEW.project_id || ':' || NEW.task_id || ':' || NEW.current_revision || ':' || NEW.document_path,
+      NEW.project_id,NEW.task_id,NEW.current_revision,'document.changed',NEW.document_path); END;`)
+    store.register('project-fixture', root, { ...task, revision: 'e'.repeat(64) })
+    expect(() => store.register('project-fixture', root, task)).toThrow(/event_key/)
+    const path = join(root, 'legacy-copy.db')
+    await db.db.backup(path)
+    const restored = new OrchestrationDb(path)
+    opened.push(restored)
+    const recovered = new TaskWorkflowStore(restored)
+    const count = restored.db.prepare('SELECT COUNT(*) AS n FROM project_task_events').get()?.n
+    expect(() => recovered.register('project-fixture', root, task)).not.toThrow()
+    expect(restored.db.prepare('SELECT COUNT(*) AS n FROM project_task_events').get()?.n).toBe(
+      count
+    )
+  })
   it('backs up committed runtime receipts and approval without claiming a restored process is live', async () => {
     const { root, db, store, task } = await fixture()
     store.approve('project-fixture', task)

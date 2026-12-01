@@ -43,6 +43,7 @@ const KNOWN_TABLES = new Set([
   'project_task_attempt_placements',
   'project_task_attempts',
   'project_task_session_attempts',
+  'project_task_session_owners',
   'project_task_events',
   'project_task_delegation_policy',
   'project_task_delegation_proposals',

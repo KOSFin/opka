@@ -33,7 +33,7 @@ export function taskAdmission(
 export function taskResultAccepted(
   store: TaskWorkflowStore,
   projectId: string,
-  task: ProjectTaskEntry
+  task: Pick<ProjectTaskEntry, 'id' | 'revision'>
 ): boolean {
   return acceptedResult(store, projectId, task.id, task.revision, new Set(), new Map())
 }

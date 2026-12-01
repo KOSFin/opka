@@ -127,6 +127,24 @@ describe('a task worked by an existing chat', () => {
     }
   })
 
+  it('retains nullable result receipts when a release omits optional result fields', () => {
+    const { store, task, claim, progress } = setup()
+    store.approve('project-one', task)
+    const attempt = claim()
+    const released = progress(attempt.id, {
+      checkpointPath: 'checkpoint.md',
+      blocker: null,
+      release: true,
+      reportPath: undefined,
+      resultHash: undefined
+    })
+    expect(released).toMatchObject({ reportPath: null, resultHash: null })
+    expect(readTaskSessionAttempt(store, 'project-one', task.id)).toMatchObject({
+      reportPath: null,
+      resultHash: null
+    })
+  })
+
   it('lets only the old owner relinquish an attempt after a plan change, without approving the new plan', () => {
     const { store, task, claim } = setup()
     store.approve('project-one', task)

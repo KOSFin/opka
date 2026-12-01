@@ -1,3 +1,7 @@
+import { taskSessionCaller } from './project-task-session-caller'
+export { taskSessionCaller } from './project-task-session-caller'
+import { preserveTaskSessionCheckpoint } from '../project-tasks/task-session-checkpoint'
+import { captureTaskTerminalOwner } from './project-task-session-owner'
 import {
   currentTaskSessionWorkspaceId,
   projectTaskSessionPlacement
@@ -16,7 +20,6 @@ import type {
   ProjectTaskProgress,
   ProjectTaskComplete
 } from '../../shared/rpc-contract/project-task-workflow-params'
-import { resolveOrchestrationCaller } from './rpc/methods/orchestration/runs/run-scope'
 import { projectTaskResources } from './project-task-workflow-service'
 import {
   claimTaskSessionInTransaction,
@@ -30,63 +33,6 @@ import { taskRevision } from '../project-tasks/task-document'
 import { writePluginFileAtomically } from '../plugins/plugin-atomic-file-write'
 import { exportProjectTaskActivity } from '../project-tasks/task-activity'
 import { resumeProjectTask } from './project-task-resume'
-import { verifyProjectTaskTerminalProof } from './project-task-terminal-proof'
-
-export function taskSessionCaller(context: RpcContext, from: string | undefined) {
-  if (context.pairedDeviceId) {
-    throw new Error(
-      'Take the task from the agent on its owning execution host, not a paired client'
-    )
-  }
-  const evidence = context.orchestrationCompatibilityEvidence
-  if (!context.orchestrationCaller && !evidence) {
-    throw new Error(
-      'Run this command inside an Opka agent chat or terminal with its injected identity'
-    )
-  }
-  const authority = context.orchestrationCaller
-    ? null
-    : evidence?.terminalTaskProof !== undefined
-      ? verifyProjectTaskTerminalProof(context.runtime, evidence)
-      : context.runtime.verifyOrchestrationCompatibilityCaller(evidence, {
-          currentRuntimeLaunchSufficient: true
-        })
-  if (!context.orchestrationCaller && !authority) {
-    throw new Error('The owning host could not verify this terminal identity; no task was taken')
-  }
-  const caller = resolveOrchestrationCaller(context.runtime, {
-    callerTerminalHandle: from ?? evidence?.terminalHandle ?? '',
-    callerEvidence: evidence,
-    callerAuthority: authority ?? context.orchestrationCompatibilityCallerAuthority,
-    callerSession: context.orchestrationCaller,
-    requireStablePane: true
-  })
-  if (
-    authority &&
-    (caller.terminalHandle !== authority.terminalHandle || caller.paneKey !== authority.paneKey)
-  ) {
-    throw new Error(
-      'The terminal caller does not match its owning host identity; no task was taken'
-    )
-  }
-  const ownerKey = createHash('sha256')
-    .update(
-      JSON.stringify(
-        context.orchestrationCaller
-          ? ['session', caller.orcaSessionId]
-          : evidence?.terminalTaskProof && authority
-            ? [
-                'terminal-proof',
-                authority.processIncarnation,
-                caller.paneKey,
-                evidence.terminalTaskProof
-              ]
-            : ['terminal', caller.terminalHandle, caller.paneKey, evidence?.launchToken]
-      )
-    )
-    .digest('hex')
-  return { caller, ownerKey }
-}
 
 export async function claimProjectTaskSession(
   params: z.infer<typeof ProjectTaskClaim>,
@@ -106,6 +52,26 @@ export async function claimProjectTaskSession(
     async (task, snapshot) => {
       if (snapshot.project.id !== resources.projectId) {
         throw new Error('Project identity changed before mutation')
+      }
+      let archivedCheckpoint: Awaited<ReturnType<typeof preserveTaskSessionCheckpoint>> = null
+      if (!resources.store.active(resources.projectId, task.id)) {
+        resources.store.requireReady(
+          resources.projectId,
+          task,
+          snapshot.tasks.filter((entry) => task.depends_on.includes(entry.id)),
+          optionalProjectTaskDelegationContext(
+            context,
+            resources,
+            params.from,
+            params.delegationCapability
+          )
+        )
+        archivedCheckpoint = await preserveTaskSessionCheckpoint(
+          resources.store,
+          resources.projectId,
+          resources.root,
+          task
+        )
       }
       return resources.store.transaction(() => {
         resources.store.syncGraph(resources.projectId, resources.root, snapshot.tasks)
@@ -142,6 +108,13 @@ export async function claimProjectTaskSession(
         const dependencies = snapshot.tasks.filter((entry) => task.depends_on.includes(entry.id))
         resources.store.requireReady(resources.projectId, task, dependencies, delegation)
         const db = resources.store.native
+        if (archivedCheckpoint) {
+          db.db
+            .prepare(
+              'UPDATE project_task_session_attempts SET checkpoint_path=? WHERE attempt_id=? AND checkpoint_path=?'
+            )
+            .run(archivedCheckpoint.path, archivedCheckpoint.attemptId, archivedCheckpoint.source)
+        }
         const run =
           db.getCurrentRunForCoordinator(caller) ??
           db.createRun({
@@ -160,6 +133,14 @@ export async function claimProjectTaskSession(
           caller.address,
           delegation ? { ...delegation, runId: run.id } : undefined
         )
+        if (!context.orchestrationCaller && caller.terminalHandle) {
+          captureTaskTerminalOwner(
+            context.runtime,
+            resources.store,
+            reserved.id,
+            caller.terminalHandle
+          )
+        }
         if (delegation && placement) {
           captureTaskSessionPlacement(resources.store, reserved.id, placement)
         }

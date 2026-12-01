@@ -217,6 +217,7 @@ export const SQLITE_TABLE_DISPOSITIONS: Record<string, WslMoveFieldDisposition> 
         'project_task_attempt_placements',
         'project_task_attempts',
         'project_task_session_attempts',
+        'project_task_session_owners',
         'project_task_events',
         'account_pool_assignments',
         'account_pool_pty_bindings',

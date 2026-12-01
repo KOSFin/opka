@@ -166,3 +166,39 @@ export const projectWorkRenderReplies = {
     assignments: []
   }
 }
+
+export const projectTaskRecoveryTarget = {
+  worktree: 'folder:/test',
+  id: 'active',
+  revision,
+  expectedExecutionHostId: 'runtime:test',
+  attempt: 'b6f32f06-4239-4525-ac9b-0f704e083693'
+}
+const recoveryTask = task('active', 'Verify mobile navigation', 'active')
+recoveryTask.workflow.attempts.push({
+  id: projectTaskRecoveryTarget.attempt,
+  nativeStatus: 'running',
+  terminal: null,
+  session: { address: 'synthetic-old-chat', blocker: null, reportPath: null, released: false }
+})
+export const projectTaskRecoveryReplies = {
+  ...projectWorkRenderReplies,
+  'projectTask.board': {
+    ...projectWorkRenderReplies['projectTask.board'],
+    total: 1,
+    tasks: [recoveryTask]
+  },
+  'projectTask.show': {
+    id: 'active',
+    revision,
+    content: '',
+    body: 'Resume the saved task after inspecting its owner.'
+  },
+  'projectTask.inspectSession': {
+    attemptId: projectTaskRecoveryTarget.attempt,
+    address: 'synthetic-old-chat',
+    status: 'unverifiable',
+    released: false
+  },
+  'projectTask.releaseSession': {}
+}

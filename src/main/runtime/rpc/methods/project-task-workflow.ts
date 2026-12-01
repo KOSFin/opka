@@ -165,7 +165,14 @@ export const PROJECT_TASK_WORKFLOW_METHODS = [
             (child) => child.parent === task.id && !taskResultAccepted(store, projectId, child)
           )
         ) {
-          throw new Error('Accept the current child-task results before accepting their parent')
+          throw new Error(
+            `Accept the current child-task results before accepting their parent: ${snapshot.tasks
+              .filter(
+                (child) => child.parent === task.id && !taskResultAccepted(store, projectId, child)
+              )
+              .map((child) => `${child.id} (${child.title}), revision ${child.revision}`)
+              .join('; ')}`
+          )
         }
         store.decide(projectId, task, params.action, params.reason)
       })

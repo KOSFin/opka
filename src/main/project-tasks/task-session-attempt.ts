@@ -1,3 +1,4 @@
+import { settleTaskSessionRelease } from './task-session-release'
 import { freezeTaskResult } from './task-result-evidence'
 import type { DelegationContext } from './task-delegation-policy'
 import { requireReservedTaskScope, taskAdmission } from './task-authorization'
@@ -203,34 +204,32 @@ export function recordTaskSessionProgress(
       }
     }
     if (input.release) {
-      store.native.updateTaskStatus(
-        prior.nativeTaskId,
-        'failed',
+      return settleTaskSessionRelease(
+        store,
+        projectId,
+        task,
+        { ...prior, checkpointPath: input.checkpointPath, blocker: input.blocker },
+        !!taskAdmission(store, projectId, task, context),
         'Owner released this task attempt; chat and process were not stopped'
       )
-      store.native.db
-        .prepare('UPDATE project_task_items SET phase=? WHERE project_id=? AND task_id=?')
-        .run(taskAdmission(store, projectId, task, context) ? 'ready' : 'draft', projectId, task.id)
     }
     store.event(
       projectId,
       task,
-      input.release
-        ? 'attempt.released'
-        : input.resultHash
-          ? 'attempt.result'
-          : input.blocker
-            ? 'attempt.blocked'
-            : 'attempt.checkpoint',
+      input.resultHash
+        ? 'attempt.result'
+        : input.blocker
+          ? 'attempt.blocked'
+          : 'attempt.checkpoint',
       input.blocker ?? input.reportPath ?? input.checkpointPath ?? 'No checkpoint saved',
-      input.release ? `release:${attemptId}` : input.resultHash ? `result:${attemptId}` : undefined
+      input.resultHash ? `result:${attemptId}` : undefined
     )
     return {
       ...prior,
       ...input,
       reportPath: input.reportPath ?? prior.reportPath,
       resultHash: input.resultHash ?? prior.resultHash,
-      nativeStatus: input.release ? 'failed' : input.resultHash ? 'completed' : prior.nativeStatus
+      nativeStatus: input.resultHash ? 'completed' : prior.nativeStatus
     }
   }, beforeCommit)
 }
