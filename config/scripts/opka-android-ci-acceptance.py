@@ -1,4 +1,5 @@
 """Compose updater, idle and real-host UI acceptance on a disposable GitHub emulator."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,7 +109,7 @@ def clear_proxy(serial):
         pass
 
 
-def run_ui(serial, candidate, evidence):
+def run_ui(serial, candidate, evidence, *, apk_role='candidate'):
     python = sys.executable
     if not Path('out/android-ui-fixture/fixture.mjs').is_file() or not Path(candidate).is_file():
         raise StageSkipped('ui-input-unavailable')
@@ -133,16 +134,26 @@ def run_ui(serial, candidate, evidence):
                     time.sleep(0.25)
                 run('Real APK project and task navigation',
                     [python, 'config/scripts/opka-android-ui-journey.py', '--serial', serial,
-                     '--ready-file', str(ready), '--output', str(evidence / 'journey')],
+                     '--ready-file', str(ready), '--output', str(evidence / 'journey'),
+                     '--apk-role', apk_role],
                     env={**os.environ, 'CI': 'true'}, timeout=480)
             finally:
                 if host.poll() is None:
                     host.terminate()
                     try:
-                        host.wait(timeout=15)
+                        host.wait(timeout=35)
                     except subprocess.TimeoutExpired:
                         host.kill()
                         host.wait(timeout=10)
+                if host.returncode != 0:
+                    raise RuntimeError('Synthetic host did not confirm clean shutdown')
+    with Path(candidate).open('rb') as apk:
+        apk_digest = hashlib.file_digest(apk, 'sha256').hexdigest()
+    (evidence / 'client-identity.json').write_text(json.dumps({
+        'apkRole': apk_role, 'apkSha256': apk_digest,
+        'candidateHostSource': os.environ.get('CANDIDATE_SOURCE') or os.environ.get('GITHUB_SHA'),
+        'hostGeneratedTaskUi': True, 'oldBundledTaskJavaScriptTested': False
+    }, indent=2) + '\n')
 
 
 
@@ -208,6 +219,8 @@ def main():
     if not artifact_directory:
         stages.insert(0, ('os-update', fresh(lambda: run('OS confirmation and retained state',
                       [python, 'config/scripts/opka-android-update-acceptance-entry.py']))))
+        stages.insert(2, ('older-client-real-ui', fresh(lambda: run_ui(
+            serial, baseline, evidence / 'older-client-ui', apk_role='published-baseline'))))
     results = collect_stages(stages, evidence / 'stage-outcomes.json', lambda: device_available(serial))
     if artifact_proof is not None:
         artifact_proof.update(allPassed=all(item['status'] == 'passed' for item in results), stages=results)
@@ -215,6 +228,7 @@ def main():
     ui_passed = any(item['stage'] == 'real-ui' and item['status'] == 'passed' for item in results)
     (evidence / 'pipeline.json').write_text(json.dumps({
         'candidateVersion': version, 'realApk': ui_passed, 'realSyntheticHost': ui_passed,
+        'publishedOlderClientPaired': any(item['stage'] == 'older-client-real-ui' and item['status'] == 'passed' for item in results),
         'allPassed': all(item['status'] == 'passed' for item in results),
         'physicalBatteryMeasured': False, 'privatePairingMaterialUploaded': False
     }, indent=2) + '\n')

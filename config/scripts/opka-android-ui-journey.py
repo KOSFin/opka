@@ -82,6 +82,7 @@ def main():
     parser.add_argument('--ready-file', required=True)
     parser.add_argument('--output', required=True)
     parser.add_argument('--package', default='com.kosfin.opka.mobile')
+    parser.add_argument('--apk-role', choices=['candidate', 'published-baseline'], default='candidate')
     args = parser.parse_args()
     if os.environ.get('CI') != 'true' or not args.serial.startswith('emulator-'):
         parser.error('Only an isolated CI emulator is allowed')
@@ -294,7 +295,8 @@ def main():
         tap(recovery['title'], contains=True)
         find('Released for continuation', reveal_forward=True)
         capture('13-owner-transfer-reopened')
-        report = {'schema': 1, 'steps': steps, 'realCandidateApk': True, 'realSyntheticHost': True,
+        report = {'schema': 1, 'steps': steps, 'realCandidateApk': args.apk_role == 'candidate',
+                  'apkRole': args.apk_role, 'realSyntheticHost': True,
                   'normalMobilePairing': True, 'credentialsInjected': False,
                   'genuineTerminalOwnerTransferred': True,
                   'limits': ['No paid model/provider login was used.',
