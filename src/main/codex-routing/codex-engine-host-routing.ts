@@ -46,7 +46,7 @@ export function createCodexEngineHostRouting(options: CodexEngineHostOptions, ow
     owner.nativeClientKey,
     replayBudget,
     () => recovery.request(),
-    (_token, signal) => recovery.waitForReady(signal)
+    (token, signal) => recovery.waitForReady(signal, token)
   )
   return { ...lifetime, recovery, front }
 }

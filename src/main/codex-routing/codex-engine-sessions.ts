@@ -287,6 +287,9 @@ export class CodexEngineSessions {
       check()
     })
   }
+  isRecovering(token: string): boolean {
+    return this.sessions.get(token)?.recovering === true
+  }
   get hasHeldRequests(): boolean {
     return [...this.sessions.values()].some((entry) => entry.heldUntilExit.size > 0)
   }
