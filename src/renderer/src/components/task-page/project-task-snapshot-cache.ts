@@ -20,13 +20,21 @@ export class TaskSnapshotCache<T> {
     return entry?.value
   }
 
-  invalidate(key: string): void {
+  invalidate(key: string, { retainValue = false }: { retainValue?: boolean } = {}): void {
     const entry = this.entries.get(key)
-    if (entry) {
+    if (entry && !retainValue) {
       this.entries.delete(key)
       this.bytes -= entry.bytes
     }
     this.pending.delete(key)
+  }
+
+  invalidateMatching(matches: (key: string) => boolean): void {
+    for (const key of new Set([...this.entries.keys(), ...this.pending.keys()])) {
+      if (matches(key)) {
+        this.invalidate(key)
+      }
+    }
   }
 
   load(key: string, read: () => Promise<T>): Promise<T> {

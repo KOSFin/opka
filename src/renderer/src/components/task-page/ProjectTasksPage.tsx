@@ -9,7 +9,11 @@ import {
   SheetDescription
 } from '@/components/ui/sheet'
 import { useProjectTaskBoard } from './use-project-task-board'
-import { projectTaskCall, type ProjectTaskClient } from './project-task-client'
+import {
+  createProjectTaskClient,
+  projectTaskCall,
+  type ProjectTaskClient
+} from './project-task-client'
 import { ProjectTaskList } from './ProjectTaskList'
 import { ProjectTaskBoard } from './ProjectTaskBoard'
 import { ProjectTaskFilters } from './ProjectTaskFilters'
@@ -51,17 +55,13 @@ export function ProjectTasksPage({ embedded = false }: { embedded?: boolean } = 
     scope?.state === 'configured' ? target : null,
     scope?.selector ?? ''
   )
-  const settingsHost = single.board?.executionHostId
+  const settingsBoard = single.board
   const settingsClient = useMemo<ProjectTaskClient | null>(
     () =>
-      scope && settingsHost
-        ? {
-            target: scope.target,
-            worktree: scope.selector,
-            executionHostId: settingsHost
-          }
+      scope && settingsBoard
+        ? createProjectTaskClient(scope.target, scope.selector, settingsBoard)
         : null,
-    [scope, settingsHost]
+    [scope, settingsBoard]
   )
   const [limit, setLimit] = useState(16)
   const overview = useTaskProjectOverview(
@@ -132,17 +132,13 @@ export function ProjectTasksPage({ embedded = false }: { embedded?: boolean } = 
   const owner = current ? views.find((view) => view.scope.key === current.projectKey) : undefined
   const ownerTarget = owner?.scope.target,
     ownerSelector = owner?.scope.selector,
-    ownerHost = owner?.board.executionHostId
+    ownerBoard = owner?.board
   const client = useMemo<ProjectTaskClient | null>(
     () =>
-      ownerTarget && ownerSelector && ownerHost
-        ? {
-            target: ownerTarget,
-            worktree: ownerSelector,
-            executionHostId: ownerHost
-          }
+      ownerTarget && ownerSelector && ownerBoard
+        ? createProjectTaskClient(ownerTarget, ownerSelector, ownerBoard)
         : null,
-    [ownerTarget, ownerSelector, ownerHost]
+    [ownerTarget, ownerSelector, ownerBoard]
   )
   const loading = catalog.loading || (scope ? single.loading : overview.loading)
   const errors = [
@@ -175,11 +171,7 @@ export function ProjectTasksPage({ embedded = false }: { embedded?: boolean } = 
     if (!view) {
       return
     }
-    const client = {
-      target: view.scope.target,
-      worktree: view.scope.selector,
-      executionHostId: view.board.executionHostId
-    }
+    const client = createProjectTaskClient(view.scope.target, view.scope.selector, view.board)
     const run = async (reason: string) => {
       await projectTaskCall(client, 'move', { id: task.id, revision: task.revision, phase, reason })
       refresh()
@@ -203,7 +195,7 @@ export function ProjectTasksPage({ embedded = false }: { embedded?: boolean } = 
   }
   const detail = current && client && (
     <ProjectTaskDetail
-      key={selected}
+      key={JSON.stringify([selected, client.identity])}
       client={client}
       id={current.id}
       version={JSON.stringify(current)}
@@ -370,13 +362,10 @@ export function ProjectTasksPage({ embedded = false }: { embedded?: boolean } = 
       </Sheet>
       <ProjectTaskConfirm action={closing} onClose={() => setClosing(null)} />
       <ProjectTaskConfirm action={moving} onClose={() => setMoving(null)} />
-      {creating && scope && single.board && (
+      {creating && scope && single.board && settingsClient && (
         <ProjectTaskCreate
-          client={{
-            target: scope.target,
-            worktree: scope.selector,
-            executionHostId: single.board.executionHostId
-          }}
+          key={JSON.stringify([scope.key, settingsClient.identity])}
+          client={settingsClient}
           project={single.board.project}
           onClose={() => setCreating(false)}
           onCreated={(id) => {

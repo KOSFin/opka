@@ -1,16 +1,28 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { RuntimeClientTarget } from '../../../../shared/runtime-client-target'
 import type { ProjectTaskBoard } from '../../../../shared/project-task-board'
 import {
   cachedProjectTaskBoard,
   invalidateProjectTaskBoard,
-  readProjectTaskBoard
+  readProjectTaskBoard,
+  projectTaskBoardKey,
+  subscribeProjectTaskPairing
 } from './project-task-client'
+import { useAppStore } from '@/store'
 import { subscribeRuntimeRpc } from '@/runtime/runtime-rpc-subscribe'
 import { projectTaskError } from './project-task-projects'
 
 export function useProjectTaskBoard(target: RuntimeClientTarget | null, worktree: string) {
-  const key = JSON.stringify([target, worktree])
+  const pairingRevision = useAppStore((state) => {
+    const environment =
+      target?.kind === 'environment'
+        ? state.runtimeEnvironments.find((entry) => entry.id === target.environmentId)
+        : undefined
+    return environment ? (environment.pairingRevision ?? environment.createdAt) : null
+  })
+  const key = useSyncExternalStore(subscribeProjectTaskPairing, () =>
+    projectTaskBoardKey(target, worktree, pairingRevision)
+  )
   const [loaded, setLoaded] = useState<{ key: string; board: ProjectTaskBoard } | null>(null)
   const board =
     loaded?.key === key
@@ -34,6 +46,7 @@ export function useProjectTaskBoard(target: RuntimeClientTarget | null, worktree
     setConnectionRevision((value) => value + 1)
   }, [reload])
   useEffect(() => {
+    setLoaded((current) => (current?.key === key ? current : null))
     if (!target || !worktree) {
       return
     }
@@ -118,6 +131,6 @@ export function useProjectTaskBoard(target: RuntimeClientTarget | null, worktree
       clearTimeout(timer)
       release?.()
     }
-  }, [target, worktree, ready, reload, connectionRevision])
+  }, [target, worktree, key, ready, reload, connectionRevision])
   return { board, error, loading, refresh }
 }
