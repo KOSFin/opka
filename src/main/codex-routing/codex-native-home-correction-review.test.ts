@@ -78,9 +78,8 @@ it.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')(
     )
     await prepareCodexNativeHome(options)
     await writeFile(sourcePath, 'model="later"\nservice_tier="flex"\n', { mode: 0o600 })
-    await expect(prepareCodexNativeHome(options)).rejects.toMatchObject({
-      code: 'native_cli_config_conflict'
-    })
+    await prepareCodexNativeHome(options)
+    expect(parse(await readFile(ownedPath, 'utf8')).model).toBe('later')
   }
 )
 

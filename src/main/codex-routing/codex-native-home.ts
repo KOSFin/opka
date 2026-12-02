@@ -5,6 +5,7 @@ import {
   type CodexNativeHomeManifest
 } from './codex-native-home-manifest'
 import { managedNativeConfigHash } from './codex-native-home-managed-config'
+import { planNativeHomeConfigUpdate } from './codex-native-home-preferences'
 import {
   nativeUserDirectory,
   nativeUserFile,
@@ -157,21 +158,13 @@ async function prepare(
     const path = join(home, file.name),
       current = await nativeUserFile(path),
       baseline = previous?.configs[file.name]
-    if (baseline && baseline.sourceHash === file.sourceHash) {
-      if (!current) {
-        throw new Error('Owned native Codex preferences are unavailable; files were preserved.')
-      }
-      continue
-    }
-    if (current && (!baseline || current.sha256 !== baseline.publishedHash)) {
-      throw new NativeCliControlError('config_conflict')
-    }
-    next.configs[file.name] = {
-      sourceHash: file.sourceHash,
-      publishedHash: nativeHomeDigest(file.contents)
-    }
-    if (!current || current.sha256 !== nativeHomeDigest(file.contents)) {
-      changes.push({ path, before: current, contents: file.contents })
+    const planned = planNativeHomeConfigUpdate(file, current, baseline)
+    next.configs[file.name] = planned.state
+    if (
+      planned.contents !== null &&
+      (!current || current.sha256 !== nativeHomeDigest(planned.contents))
+    ) {
+      changes.push({ path, before: current, contents: planned.contents })
     }
   }
   if (Object.keys(next.configs).length > 16) {

@@ -2,7 +2,27 @@ import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 
 const ConfigState = z
-  .object({ sourceHash: z.string().nullable(), publishedHash: z.string() })
+  .object({
+    sourceHash: z.string().nullable(),
+    publishedHash: z.string(),
+    preferences: z
+      .object({
+        remainderHash: z.string(),
+        values: z
+          .object({
+            model: z.object({ source: z.string(), published: z.string().nullable() }).strict(),
+            model_reasoning_effort: z
+              .object({ source: z.string(), published: z.string().nullable() })
+              .strict(),
+            service_tier: z
+              .object({ source: z.string(), published: z.string().nullable() })
+              .strict()
+          })
+          .strict()
+      })
+      .strict()
+      .optional()
+  })
   .strict()
 export const CodexNativeHomeManifestSchema = z
   .object({

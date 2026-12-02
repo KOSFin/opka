@@ -21,6 +21,7 @@ import {
 import { CodexNativeHomeManifestSchema } from './codex-native-home-manifest'
 import { readNativeHomeConfigs, type CodexNativeHomeContext } from './codex-native-home-config'
 import { nativeHomeDigest } from './codex-native-home-inputs'
+import { recoverNativePreferences } from './codex-native-home-preferences'
 
 /** The caller holds the profile lease; every decision is checked again before the first write. */
 export async function recoverCodexNativeHomeConfig(options: {
@@ -188,6 +189,11 @@ export async function recoverCodexNativeHomeConfig(options: {
       ...manifest.configs,
       [request.file]: {
         sourceHash: source.sourceHash,
+        preferences: recoverNativePreferences(
+          source.contents,
+          request.choices,
+          manifest.configs[request.file].preferences
+        ),
         publishedHash:
           repaired === source.contents
             ? nativeHomeDigest(repaired)
