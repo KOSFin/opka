@@ -3,6 +3,7 @@ import type {
   NativeCliAccountLaunch,
   NativeCliAccountLaunchRequest
 } from '../../shared/native-cli-account-launch'
+import { releaseInheritedCodexBootstrapPin } from './native-cli-bootstrap-pin'
 import { nativeCliExecutionMode } from './native-cli-execution-mode'
 import {
   NATIVE_CLI_ACCOUNT_PIN_ENV,
@@ -46,9 +47,10 @@ const ownerKey = (launchId: string) => `native-cli:${launchId}`
 
 export async function prepareNativeCliAccountLaunch(
   runtime: Runtime,
-  params: NativeCliAccountLaunchRequest,
+  request: NativeCliAccountLaunchRequest,
   context: { pendingTerminal?: boolean; pendingStdio?: boolean; assertCurrent?: () => void } = {}
 ): Promise<NativeCliAccountLaunch> {
+  const params = releaseInheritedCodexBootstrapPin(runtime, request)
   const { provider, launchId } = params
   if (provider === 'claude' && params.stdio && !context.pendingStdio && !params.parentTerminal) {
     return {

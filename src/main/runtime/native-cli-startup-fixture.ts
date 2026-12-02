@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { vi } from 'vitest'
+import type { OrchestrationCompatibilityTerminalAuthority } from './runtime-terminal-contracts'
 import { OrcaRuntimeService } from './orca-runtime'
 import { armNativeCliStartup } from './native-cli-startup'
 import { getAppEnvironment } from '../../shared/app-environment'
@@ -38,7 +39,7 @@ export function nativeCliStartupFixture() {
     paneKey: pty.paneKey ?? '',
     processIncarnation: `${pty.ptyId}:${pty.incarnationId}`
   }
-  const authority = {
+  const authority: OrchestrationCompatibilityTerminalAuthority = {
     runtimeId: 'runtime-synthetic',
     ...identity,
     ptyId: pty.ptyId,

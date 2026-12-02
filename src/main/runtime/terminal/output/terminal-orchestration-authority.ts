@@ -1,3 +1,4 @@
+import { retireNativeCliStartup } from '../../native-cli-startup'
 import type { AgentStatusOrchestrationContext } from '../../../../shared/agent-status-types'
 import type { OrchestrationDb } from '../../orchestration/db/orchestration-db'
 import { OrcaRuntimeWithNativeCliStartup } from '../../native-cli-startup-authority'
@@ -156,9 +157,7 @@ export abstract class OrcaRuntimeWithGetOrchestrationDispatchAuthority extends O
     // receipt-only pane's key comes from.
     const paneKeys = this.collectPaneKeysForPty(ptyId)
     this.restoredOrchestrationAuthorityByPtyId.delete(ptyId)
-    pty.launchToken = null
-    pty.launchIncarnationId = null
-    pty.launchAgent = null
+    retireNativeCliStartup(pty)
     for (const paneKey of paneKeys) {
       this.retireAgentHookCompatibilityAuthorityFn?.(paneKey)
     }

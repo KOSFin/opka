@@ -24,6 +24,15 @@ CREATE TABLE IF NOT EXISTS account_pool_pty_bindings (
   pty_id TEXT NOT NULL,
   incarnation_id TEXT
 );
+CREATE TABLE IF NOT EXISTS account_pool_bootstrap_bindings (
+  owner_key TEXT PRIMARY KEY REFERENCES account_pool_assignments(owner_key),
+  pty_id TEXT NOT NULL,
+  incarnation_id TEXT NOT NULL
+);
+INSERT OR IGNORE INTO account_pool_bootstrap_bindings(owner_key, pty_id, incarnation_id)
+SELECT b.owner_key, b.pty_id, b.incarnation_id FROM account_pool_pty_bindings b
+JOIN account_pool_assignments a ON a.owner_key=b.owner_key
+WHERE a.released_at IS NULL AND a.owner_key LIKE 'pty:%' AND b.incarnation_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS account_pool_replacement_claims (
   owner_key TEXT PRIMARY KEY REFERENCES account_pool_assignments(owner_key),
   replaces_owner_key TEXT NOT NULL UNIQUE REFERENCES account_pool_assignments(owner_key)
@@ -170,6 +179,33 @@ export function bindAccountPoolAssignmentPty(
       'INSERT OR IGNORE INTO account_pool_pty_bindings(owner_key, pty_id, incarnation_id) VALUES (?, ?, ?)'
     )
     .run(args.ownerKey, args.ptyId, args.incarnationId ?? null)
+  if (args.ownerKey.startsWith('pty:') && args.incarnationId) {
+    // Bootstrap provenance survives release; active bindings keep their existing lifecycle.
+    this.db
+      .prepare(`INSERT OR IGNORE INTO account_pool_bootstrap_bindings(owner_key, pty_id, incarnation_id)
+      SELECT owner_key, pty_id, incarnation_id FROM account_pool_pty_bindings
+      WHERE owner_key=? AND pty_id=? AND incarnation_id=?`)
+      .run(args.ownerKey, args.ptyId, args.incarnationId)
+  }
+}
+export function isReleasedAccountPoolBootstrap(
+  this: OrchestrationDb,
+  args: {
+    ownerKey: string
+    provider: 'codex' | 'claude'
+    accountId: string
+    ptyId: string
+    incarnationId: string
+  }
+): boolean {
+  return Boolean(
+    this.db
+      .prepare(`SELECT 1 FROM account_pool_bootstrap_bindings b
+    JOIN account_pool_assignments a ON a.owner_key=b.owner_key
+    WHERE b.owner_key=? AND b.pty_id=? AND b.incarnation_id=?
+    AND a.provider=? AND a.account_id=? AND a.released_at IS NOT NULL`)
+      .get(args.ownerKey, args.ptyId, args.incarnationId, args.provider, args.accountId)
+  )
 }
 export function releaseUnconsumedNativeCliStartup(
   this: OrchestrationDb,
@@ -227,6 +263,7 @@ export function listAccountPoolAssignments(this: OrchestrationDb): AccountPoolAs
     .map(decodeAssignment)
 }
 export type AccountPoolAssignmentMethods = {
+  isReleasedAccountPoolBootstrap: typeof isReleasedAccountPoolBootstrap
   releaseUnconsumedNativeCliStartup: typeof releaseUnconsumedNativeCliStartup
   releaseAccountPoolPtyGeneration: typeof releaseAccountPoolPtyGeneration
   bindAccountPoolAssignmentPty: typeof bindAccountPoolAssignmentPty
@@ -236,6 +273,7 @@ export type AccountPoolAssignmentMethods = {
 }
 export function attachAccountPoolAssignments(ctor: { prototype: object }): void {
   Object.assign(ctor.prototype, {
+    isReleasedAccountPoolBootstrap,
     releaseUnconsumedNativeCliStartup,
     releaseAccountPoolPtyGeneration,
     bindAccountPoolAssignmentPty,

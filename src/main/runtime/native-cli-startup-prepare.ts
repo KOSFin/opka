@@ -24,8 +24,10 @@ export function captureNativeCliStartup(runtime: Runtime, params: NativeCliAccou
   const proof = verifyProjectTaskTerminalProof(runtime, params.parentTerminal)
   const observed = proof && runtime.getOrchestrationDispatchAuthority(proof.terminalHandle)
   const authority = observed ? { ...observed } : null
-  const startup = proof && runtime.getNativeCliStartupForHandle(proof.terminalHandle)
+  const startup = proof && runtime.getNativeCliStartupForHandle(proof.terminalHandle, true)
   const tokenHash = createHash('sha256').update(params.startup.launchToken).digest('hex')
+  const retired = startup?.retired === true
+  const authorityToken = retired ? null : tokenHash
   if (
     !proof ||
     !authority ||
@@ -33,7 +35,8 @@ export function captureNativeCliStartup(runtime: Runtime, params: NativeCliAccou
     startup.agent !== params.provider ||
     authority.hostScope.kind !== 'local' ||
     authority.processIncarnation !== proof.processIncarnation ||
-    authority.launchTokenHash !== tokenHash
+    authority.launchTokenHash !== authorityToken ||
+    createHash('sha256').update(startup.launchToken).digest('hex') !== tokenHash
   ) {
     throw new NativeCliControlError('owner_changed')
   }
@@ -65,20 +68,24 @@ export function captureNativeCliStartup(runtime: Runtime, params: NativeCliAccou
       nextPane.incarnationId === startup.incarnationId &&
       next &&
       nextProof &&
-      runtime.getNativeCliStartupForHandle(proof.terminalHandle) === startup &&
+      runtime.getNativeCliStartupForHandle(proof.terminalHandle, true) === startup &&
       next.runtimeId === authority.runtimeId &&
       next.hostScope.kind === 'local' &&
       next.ptyId === authority.ptyId &&
       next.worktreeId === authority.worktreeId &&
       next.paneKey === authority.paneKey &&
       next.processIncarnation === authority.processIncarnation &&
-      next.launchTokenHash === tokenHash &&
+      startup.retired === retired &&
+      next.launchTokenHash === authorityToken &&
       nextProof.launchTokenHash === proof.launchTokenHash
     )
   }
   const unconsumed = () =>
     !isNativeCodexRoutingPty(runtime, authority.ptyId, startup.incarnationId) &&
     !isNativeClaudeRoutingPty(runtime, authority.ptyId, startup.incarnationId)
+  if (retired && !unconsumed()) {
+    throw new NativeCliControlError('owner_changed')
+  }
   return { startup, authority: { ...authority, paneKey: proof.paneKey }, current, unconsumed }
 }
 
@@ -92,10 +99,9 @@ export async function prepareNativeCliStartup(
   }
   const { startup: _startup, ...request } = params
   if (!owner.startup.begin(params.launchId)) {
-    if (owner.startup.state === 'prepared' && owner.startup.launchId !== params.launchId) {
-      return prepareNativeCliAccountLaunch(runtime, request)
+    if (!owner.startup.beginFollowup(params.launchId)) {
+      throw new NativeCliControlError('owner_changed')
     }
-    throw new NativeCliControlError('owner_changed')
   }
   try {
     const result = await prepareNativeCliAccountLaunch(runtime, request, {
@@ -138,5 +144,7 @@ export async function prepareNativeCliStartup(
       owner.startup.finish('unconfirmed', params.launchId)
     }
     throw error
+  } finally {
+    owner.startup.finishFollowup(params.launchId)
   }
 }

@@ -162,3 +162,105 @@ it('arms an already classified initial PTY without claiming preparation', () => 
 
   expect(currentNativeCliStartup(f.pty)?.state).toBe('pending')
 })
+
+it('prepares a fresh V2 launch after command-finished in the same pane without reviving startup authority', async () => {
+  const f = fixture()
+  prepare.mockResolvedValue({ executionMode: 'inherit' })
+  await prepareNativeCliStartup(f.runtime, f.request)
+  f.runtime.emitDaemonPtyTransientFact(f.pty.ptyId, { kind: 'command-finished', exitCode: 0 })
+  f.authority.launchTokenHash = null
+  expect(currentNativeCliStartup(f.pty)).toBeNull()
+  const next = { ...f.request, launchId: '22345678-1234-4234-8234-123456789012' }
+  await expect(prepareNativeCliStartup(f.runtime, next)).resolves.toMatchObject({
+    executionMode: 'inherit'
+  })
+  expect(f.pty.launchToken).toBeNull()
+  expect(prepare).toHaveBeenCalledTimes(2)
+  await expect(prepareNativeCliStartup(f.runtime, next)).rejects.toThrow('owner changed')
+  await expect(prepareNativeCliStartup(f.runtime, f.request)).rejects.toThrow('owner changed')
+  expect(prepare).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  'token',
+  'proof',
+  'incarnation',
+  'disconnected',
+  'remote',
+  'authority rotation',
+  'live owner'
+] as const)('fences a retired startup with %s before restarting the same pane', async (change) => {
+  const f = fixture()
+  prepare.mockResolvedValue({ executionMode: 'inherit' })
+  await prepareNativeCliStartup(f.runtime, f.request)
+  f.runtime.emitDaemonPtyTransientFact(f.pty.ptyId, { kind: 'command-finished', exitCode: 0 })
+  f.authority.launchTokenHash = null
+  const next = {
+    ...f.request,
+    parentTerminal: { ...f.request.parentTerminal },
+    startup: { ...f.request.startup },
+    launchId: '22345678-1234-4234-8234-123456789012'
+  }
+  if (change === 'token') {
+    next.startup.launchToken = 'copied-token'
+  }
+  if (change === 'proof') {
+    next.parentTerminal.terminalTaskProof = '0'.repeat(64)
+  }
+  if (change === 'incarnation') {
+    f.pty.incarnationId = 'raw:replacement'
+  }
+  if (change === 'disconnected') {
+    f.pty.connected = false
+  }
+  if (change === 'remote') {
+    f.authority.hostScope = { kind: 'ssh', targetId: 'remote' }
+  }
+  if (change === 'authority rotation') {
+    prepare.mockImplementation(async (_runtime, _request, context) => {
+      f.authority.launchTokenHash = '0'.repeat(64)
+      context.assertCurrent()
+    })
+  }
+  if (change === 'live owner') {
+    registerNativeClaudeRoutingOwner(f.runtime, 'unverifiable-old-owner', {
+      readOwner: () => ({
+        paneKey: next.parentTerminal.paneKey,
+        ptyId: f.pty.ptyId,
+        incarnationId: f.startup.incarnationId
+      }),
+      release: async () => false
+    })
+  }
+  await expect(prepareNativeCliStartup(f.runtime, next)).rejects.toThrow('owner changed')
+  expect(prepare).toHaveBeenCalledTimes(change === 'authority rotation' ? 2 : 1)
+  expect(f.pty.launchToken).toBeNull()
+})
+
+it('serializes retired V2 preparations and fences both replayed launch IDs after completion', async () => {
+  const f = fixture()
+  prepare.mockResolvedValue({ executionMode: 'inherit' })
+  await prepareNativeCliStartup(f.runtime, f.request)
+  f.runtime.emitDaemonPtyTransientFact(f.pty.ptyId, { kind: 'command-finished', exitCode: 0 })
+  f.authority.launchTokenHash = null
+  let release!: () => void
+  prepare.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { executionMode: 'inherit' }
+  })
+  const next = { ...f.request, launchId: '22345678-1234-4234-8234-123456789012' }
+  const concurrent = { ...f.request, launchId: '32345678-1234-4234-8234-123456789012' }
+  const pending = prepareNativeCliStartup(f.runtime, next)
+  await expect(prepareNativeCliStartup(f.runtime, concurrent)).rejects.toThrow('owner changed')
+  expect(prepare).toHaveBeenCalledTimes(2)
+  release()
+  await pending
+  await expect(prepareNativeCliStartup(f.runtime, next)).rejects.toThrow('owner changed')
+  await expect(prepareNativeCliStartup(f.runtime, concurrent)).resolves.toMatchObject({
+    executionMode: 'inherit'
+  })
+  await expect(prepareNativeCliStartup(f.runtime, concurrent)).rejects.toThrow('owner changed')
+  expect(prepare).toHaveBeenCalledTimes(3)
+})

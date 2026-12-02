@@ -69,7 +69,9 @@ export const parentProof = {
   paneKey: 'pane-native',
   terminalTaskProof: 'a'.repeat(64)
 }
-export async function nativeRoutingFixture() {
+export async function nativeRoutingFixture(
+  engineSettings?: Parameters<typeof engineHostFixture>[1]
+) {
   routingHooks.version.mockReset().mockResolvedValue({ version: '0.166.0' })
   routingHooks.provider.mockReset().mockResolvedValue('openai')
   routingHooks.supported.mockReset().mockReturnValue(true)
@@ -86,7 +88,7 @@ export async function nativeRoutingFixture() {
     snapshot: () => ({ canSwitch: () => true, onBoundaryAccepted: () => {} }),
     dispose: vi.fn()
   }))
-  const f = engineHostFixture()
+  const f = engineHostFixture(1000, engineSettings)
   await f.host.stop()
   const settings = createGlobalSettingsFixture({
     workspaceDir: f.directory,

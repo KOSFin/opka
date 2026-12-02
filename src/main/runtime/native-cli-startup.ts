@@ -7,6 +7,9 @@ import { holdAgentLaunchPaneStartup } from '../agent-launch/agent-launch-pane-at
 export class NativeCliStartup {
   state: 'pending' | 'preparing' | 'prepared' | 'refused' | 'unconfirmed' = 'pending'
   launchId: string | null = null
+  retired = false
+  private followupActive: string | null = null
+  private readonly followupLaunches = new Set<string>()
   refusal: NativeCliControlError | null = null
   readonly settled: Promise<AgentLaunchPaneVerdict>
   private settle!: (verdict: AgentLaunchPaneVerdict) => void
@@ -32,6 +35,29 @@ export class NativeCliStartup {
     this.state = 'preparing'
     this.launchId = launchId
     return true
+  }
+
+  beginFollowup(launchId: string): boolean {
+    if (
+      (this.retired && this.followupActive !== null) ||
+      (!this.retired && this.state !== 'prepared') ||
+      this.launchId === launchId ||
+      this.followupLaunches.has(launchId) ||
+      this.followupLaunches.size >= 256
+    ) {
+      return false
+    }
+    this.followupLaunches.add(launchId)
+    if (this.retired) {
+      this.followupActive = launchId
+    }
+    return true
+  }
+
+  finishFollowup(launchId: string): void {
+    if (this.followupActive === launchId) {
+      this.followupActive = null
+    }
   }
 
   finish(state: 'prepared' | 'unconfirmed', launchId?: string): void {
@@ -113,4 +139,30 @@ export function recordNativeCliStartup(
   pty.launchIncarnationId = launchToken ? pty.incarnationId : null
   pty.launchAgent = agent
   armNativeCliStartup(pty)
+}
+
+export function retiredNativeCliStartup(pty: RuntimePtyWorktreeRecord | undefined) {
+  const startup = pty?.nativeCliStartup
+  return pty &&
+    startup?.retired &&
+    startup.incarnationId === pty.incarnationId &&
+    pty.connected &&
+    !pty.connectionId &&
+    !pty.isWsl &&
+    pty.launchToken === null &&
+    pty.launchIncarnationId === null &&
+    pty.launchAgent === null
+    ? startup
+    : null
+}
+
+export function retireNativeCliStartup(pty: RuntimePtyWorktreeRecord): void {
+  const startup = currentNativeCliStartup(pty)
+  if (startup) {
+    startup.finish('unconfirmed')
+    startup.retired = true
+  }
+  pty.launchToken = null
+  pty.launchIncarnationId = null
+  pty.launchAgent = null
 }
