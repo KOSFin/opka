@@ -173,7 +173,7 @@ it('references already validated engine auth without reading or changing credent
   })
   expect(readdirSync(authDirectory)).toEqual(['synthetic-record'])
   expect(readFileSync(authPath, 'utf8')).toBe('not-read-by-launcher')
-  expect(readdirSync(files.directory)).toEqual(['config.json'])
+  expect(readdirSync(files.directory).sort()).toEqual(['config.json', 'models.json'])
 })
 
 it('rejects non-loopback synthetic upstreams and invalid byte budgets', () => {

@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -11,6 +10,7 @@ import {
 } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { renameFileWithWindowsRetry } from '../codex-accounts/fs-utils'
+import pinnedModelCatalog from './engine-model-catalog.json'
 import {
   getProxyUrlFromEnvironment,
   normalizeProxyUrl,
@@ -133,8 +133,17 @@ export function prepareEngineRuntimeConfig(
     throw new Error('Routing engine proxy configuration is invalid.')
   }
   const clientKey = randomBytes(32).toString('hex')
+  const catalogPath = join(directory, 'models.json')
+  if (auth.kind === 'ready-engine-auth') {
+    publishEngineRuntimeFile(
+      catalogPath,
+      `${JSON.stringify(pinnedModelCatalog, null, 2)}\n`,
+      options.assertExclusiveRuntimeDirectory
+    )
+  }
   const config = {
     'config-version': 8,
+    ...(auth.kind === 'ready-engine-auth' ? { models: { catalog: catalogPath } } : {}),
     ...(proxy.value ? { requests: { 'proxy-url': proxy.value } } : {}),
     server: {
       host: '127.0.0.1',
@@ -193,26 +202,39 @@ export function prepareEngineRuntimeConfig(
     plugins: { enabled: false }
   }
   const configPath = join(directory, 'config.json')
+  publishEngineRuntimeFile(
+    configPath,
+    `${JSON.stringify(config)}\n`,
+    options.assertExclusiveRuntimeDirectory
+  )
+  return { host: '127.0.0.1', port, clientKey, configPath, directory }
+}
+
+function publishEngineRuntimeFile(
+  configPath: string,
+  contents: string,
+  assertExclusive: () => void
+): void {
   const stagedPath = `${configPath}.next`
   for (const path of [configPath, stagedPath]) {
-    if (existsSync(path) && (!lstatSync(path).isFile() || lstatSync(path).isSymbolicLink())) {
+    const metadata = lstatSync(path, { throwIfNoEntry: false })
+    if (metadata && (!metadata.isFile() || metadata.isSymbolicLink())) {
       throw new Error('Engine configuration paths must be regular owned files')
     }
   }
-  options.assertExclusiveRuntimeDirectory()
+  assertExclusive()
   // The fixed reserved stage is recoverable only under the host's exclusive runtime lease.
   rmSync(stagedPath, { force: true })
   const fd = openSync(stagedPath, 'wx', 0o600)
   try {
-    writeFileSync(fd, `${JSON.stringify(config)}\n`)
+    writeFileSync(fd, contents)
   } finally {
     closeSync(fd)
   }
   try {
-    options.assertExclusiveRuntimeDirectory()
+    assertExclusive()
     renameFileWithWindowsRetry(stagedPath, configPath)
   } finally {
     rmSync(stagedPath, { force: true })
   }
-  return { host: '127.0.0.1', port, clientKey, configPath, directory }
 }
