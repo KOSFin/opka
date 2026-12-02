@@ -69,6 +69,15 @@ class HostListReadiness(unittest.TestCase):
 
 
 class NativeActionTargets(unittest.TestCase):
+    def test_confirm_can_target_the_last_matching_modal_action(self):
+        root = screen()
+        background = ET.SubElement(root, 'node', {'text': 'Transfer task authority',
+                                   'clickable': 'true', 'bounds': '[1,2][30,40]'})
+        confirm = ET.SubElement(root, 'node', {'text': 'Transfer task authority',
+                                'clickable': 'true', 'bounds': '[1,50][30,80]'})
+        self.assertIs(journey.actionable_match(root, 'Transfer task authority'), background)
+        self.assertIs(journey.actionable_match(root, 'Transfer task authority', last=True), confirm)
+
     def test_zero_area_label_does_not_become_a_positive_whole_page_tap(self):
         root = screen()
         page = ET.SubElement(root, 'node', {'clickable': 'true', 'enabled': 'true',

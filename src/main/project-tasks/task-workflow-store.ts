@@ -101,7 +101,11 @@ export class TaskWorkflowStore {
   }
 
   active(projectId: string, id: string): boolean {
-    return !!this.native.db
+    return this.blockingAttempt(projectId, id) !== null
+  }
+
+  blockingAttempt(projectId: string, id: string): string | null {
+    const row = this.native.db
       .prepare(`SELECT a.id FROM project_task_attempts a LEFT JOIN tasks t ON t.id=a.native_task_id
       LEFT JOIN dispatch_contexts d ON d.task_id=a.native_task_id
       LEFT JOIN worker_dispatches w ON w.dispatch_id=d.id
@@ -111,6 +115,7 @@ export class TaskWorkflowStore {
         OR (d.id IS NULL AND t.status NOT IN ('completed','failed'))
       ) LIMIT 1`)
       .get(projectId, id)
+    return typeof row?.id === 'string' ? row.id : null
   }
 
   approve(projectId: string, task: ProjectTaskEntry): void {
@@ -119,7 +124,9 @@ export class TaskWorkflowStore {
       throw new Error('Restore the archived task before approval')
     }
     if (this.active(projectId, task.id)) {
-      throw new Error('Settle the active attempt before approving a plan')
+      throw new Error(
+        `Settle the active attempt ${this.blockingAttempt(projectId, task.id)} before approving plan revision ${task.revision}`
+      )
     }
     if (state.approved_revision === task.revision) {
       if (state.phase === 'ready') {
@@ -163,7 +170,9 @@ export class TaskWorkflowStore {
     }
     for (const dependency of dependencies) {
       if (!taskResultAccepted(this, projectId, dependency)) {
-        throw new Error('A business dependency has not been accepted at its current revision')
+        throw new Error(
+          `A business dependency ${dependency.id} (${dependency.title}) has not been accepted at revision ${dependency.revision}`
+        )
       }
     }
   }
@@ -220,7 +229,9 @@ export class TaskWorkflowStore {
       item.approved_revision !== task.revision ||
       this.active(projectId, task.id)
     ) {
-      throw new Error('Current plan approval and a settled attempt are required')
+      throw new Error(
+        `Current plan approval for revision ${task.revision} and a settled attempt are required${this.blockingAttempt(projectId, task.id) ? `; blocking attempt ${this.blockingAttempt(projectId, task.id)}` : ''}`
+      )
     }
     if (!['review', 'integration'].includes(item.phase)) {
       throw new Error('Task is not awaiting a review decision')

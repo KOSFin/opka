@@ -183,7 +183,7 @@ it('does not restart when a native caller closes after receiving a completed eve
   expect(fixture.stats.stopAttempts).toBe(0)
 })
 
-it('queues past the short engine-transition deadline while healthy work is still running', async () => {
+it('admits unrelated chat C while interrupted A waits for healthy B before recovery', async () => {
   const healthySeen = deferred(),
     healthyDone = deferred()
   let prefixes = new Set<string>()
@@ -225,10 +225,23 @@ it('queues past the short engine-transition deadline while healthy work is still
   const failure = await post(first, 'retained-history')
   expect(failure.status).toBe(500)
   await failure.text()
+  const third = await fixture.launch('unrelated')
+  let unrelatedResolved = false
+  const unrelated = post(third, 'unrelated').then((response) => {
+    unrelatedResolved = true
+    return response
+  })
   const queued = post(first, 'retained-history')
-  const release = setTimeout(healthyDone.resolve, 80)
+
   try {
+    await vi.waitFor(() => expect(unrelatedResolved).toBe(true), { timeout: 200 })
+    expect(second.readActiveRequests()).toBe(1)
+    expect(fixture.stats.stopAttempts).toBe(0)
+    healthyDone.resolve()
     const next = await queued
+    const unrelatedResponse = await unrelated
+    expect(unrelatedResponse.status).toBe(200)
+    await unrelatedResponse.text()
     expect(next.status).toBe(200)
     await next.text()
     const completed = await healthy
@@ -237,8 +250,15 @@ it('queues past the short engine-transition deadline while healthy work is still
     expect(fixture.stats.starts).toBe(2)
     expect(fixture.stats.maximum).toBe(1)
   } finally {
-    clearTimeout(release)
     healthyDone.resolve()
+    await Promise.all(
+      [healthy, queued, unrelated].map(async (pending) => {
+        const response = await pending
+        if (!response.bodyUsed) {
+          await response.text()
+        }
+      })
+    )
   }
 })
 

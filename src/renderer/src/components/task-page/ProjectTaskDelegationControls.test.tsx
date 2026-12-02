@@ -30,10 +30,12 @@ afterEach(() => {
 it('keeps an old peer manual without attempting a policy method', async () => {
   vi.mocked(callRuntimeRpc).mockResolvedValue({ capabilities: [] })
   render(<ProjectTaskDelegationControls client={client} project={project} />)
-  await waitFor(() => expect(screen.getByText(/delegated controls unavailable/)).toBeTruthy())
+  await waitFor(() =>
+    expect(screen.getByText(/Manual approval required on this host/)).toBeTruthy()
+  )
   expect(projectTaskCall).not.toHaveBeenCalled()
-  expect(screen.queryByRole('button', { name: 'Allow agents…' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Refresh policy' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Allow project agents…' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Refresh approval status' })).toBeNull()
 })
 
 it('keeps policy retry available after a transient initial read failure', async () => {
@@ -43,8 +45,8 @@ it('keeps policy retry available after a transient initial read failure', async 
   vi.mocked(projectTaskCall).mockResolvedValue(policy)
   render(<ProjectTaskDelegationControls client={client} project={project} />)
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Refresh'))
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh policy' }))
-  await waitFor(() => expect(screen.getByText(/Manual · generation 2/)).toBeTruthy())
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh approval status' }))
+  await waitFor(() => expect(screen.getByText('Manual approval required')).toBeTruthy())
   expect(vi.mocked(projectTaskCall)).toHaveBeenCalledTimes(1)
 })
 
@@ -57,14 +59,14 @@ it('keeps one retry pending after policy.read fails and does not expose the stal
   vi.mocked(projectTaskCall).mockReturnValueOnce(retry.promise)
   render(<ProjectTaskDelegationControls client={client} project={project} />)
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Refresh'))
-  const refresh = screen.getByRole('button', { name: 'Refresh policy' })
+  const refresh = screen.getByRole('button', { name: 'Refresh approval status' })
   fireEvent.click(refresh)
   fireEvent.click(refresh)
   expect(refresh.hasAttribute('disabled')).toBe(true)
-  expect(screen.queryByRole('button', { name: 'Allow agents…' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Allow project agents…' })).toBeNull()
   await waitFor(() => expect(vi.mocked(projectTaskCall)).toHaveBeenCalledTimes(2))
   await act(async () => retry.resolve(policy))
-  await waitFor(() => expect(screen.getByText(/Manual · generation 2/)).toBeTruthy())
+  await waitFor(() => expect(screen.getByText('Manual approval required')).toBeTruthy())
 })
 
 it('keeps retry after a failed mutation reread without reusing the old policy', async () => {
@@ -77,13 +79,13 @@ it('keeps retry after a failed mutation reread without reusing the old policy', 
     .mockRejectedValueOnce(new Error('connection lost'))
     .mockResolvedValueOnce({ generation: 3, grant: null })
   render(<ProjectTaskDelegationControls client={client} project={project} />)
-  await waitFor(() => expect(screen.getByText(/Manual · generation 2/)).toBeTruthy())
-  fireEvent.click(screen.getByRole('button', { name: 'Allow agents…' }))
+  await waitFor(() => expect(screen.getByText('Manual approval required')).toBeTruthy())
+  fireEvent.click(screen.getByRole('button', { name: 'Allow project agents…' }))
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Refresh'))
   await waitFor(() => expect(vi.mocked(projectTaskCall)).toHaveBeenCalledTimes(3))
-  expect(screen.queryByRole('button', { name: 'Allow agents…' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh policy' }))
-  await waitFor(() => expect(screen.getByText(/Manual · generation 3/)).toBeTruthy())
+  expect(screen.queryByRole('button', { name: 'Allow project agents…' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh approval status' }))
+  await waitFor(() => expect(screen.getByText('Manual approval required')).toBeTruthy())
   expect(vi.mocked(projectTaskCall)).toHaveBeenCalledTimes(4)
 })
 
@@ -96,7 +98,7 @@ it('ignores a late retry from the previous host and project', async () => {
   vi.mocked(projectTaskCall).mockResolvedValue({ generation: 7, grant: null })
   const view = render(<ProjectTaskDelegationControls client={client} project={project} />)
   await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh policy' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh approval status' }))
   const other = { target: project.target, worktree: 'folder:other', executionHostId: 'host-two' }
   view.rerender(
     <ProjectTaskDelegationControls
@@ -104,13 +106,13 @@ it('ignores a late retry from the previous host and project', async () => {
       project={{ ...project, key: 'other', name: 'Other' }}
     />
   )
-  await waitFor(() => expect(screen.getByText(/Manual · generation 7/)).toBeTruthy())
+  await waitFor(() => expect(screen.getByText('Manual approval required')).toBeTruthy())
   await act(async () =>
     oldRetry.resolve({ capabilities: [PROJECT_TASK_PROJECT_AGENTS_CAPABILITY] })
   )
   expect(vi.mocked(projectTaskCall)).toHaveBeenCalledTimes(1)
   expect(vi.mocked(projectTaskCall).mock.calls[0]?.[0]).toBe(other)
-  expect(screen.getByText(/Manual · generation 7/)).toBeTruthy()
+  expect(screen.getByText('Manual approval required')).toBeTruthy()
 })
 
 it('reviews the host-normalized exact grant and confirms only once', async () => {
@@ -119,7 +121,7 @@ it('reviews the host-normalized exact grant and confirms only once', async () =>
   })
   const confirmed = Promise.withResolvers<unknown>()
   const grant = {
-    schema: 1,
+    schema: 2,
     generation: 3,
     binding: {
       installationId: 'installation',
@@ -128,12 +130,9 @@ it('reviews the host-normalized exact grant and confirms only once', async () =>
       root: '/real/synthetic',
       configRevision: 'a'.repeat(64)
     },
-    actor: { key: 'verified-key', aliases: ['verified-key'] },
-    actorAddress: 'term_verified',
-    actions: ['approve-plan'],
-    runId: null,
-    taskIds: null,
-    expiresAt: Date.now() + 60_000
+    scope: 'project-agents',
+    actions: ['approve-plan', 'request-changes', 'send-to-integration', 'accept-result'],
+    expiresAt: null
   }
   vi.mocked(projectTaskCall)
     .mockResolvedValueOnce(policy)
@@ -146,10 +145,15 @@ it('reviews the host-normalized exact grant and confirms only once', async () =>
     .mockReturnValueOnce(confirmed.promise)
     .mockResolvedValueOnce(policy)
   render(<ProjectTaskDelegationControls client={client} project={project} />)
-  await waitFor(() => expect(screen.getByText(/Manual · generation 2/)).toBeTruthy())
-  fireEvent.click(screen.getByRole('button', { name: 'Allow agents…' }))
+  await waitFor(() => expect(screen.getByText('Manual approval required')).toBeTruthy())
+  fireEvent.click(screen.getByRole('button', { name: 'Allow project agents…' }))
   await waitFor(() => expect(screen.getByText('Root: /real/synthetic')).toBeTruthy())
-  expect(screen.getByText(/verified agent sessions and terminals/)).toBeTruthy()
+  expect(screen.getByText(/new and existing tasks/)).toBeTruthy()
+  expect(projectTaskCall).toHaveBeenCalledWith(
+    client,
+    'policy.propose',
+    expect.objectContaining({ expectedGeneration: 2, grant: { mode: 'project-agents' } })
+  )
   fireEvent.click(screen.getByRole('button', { name: 'Confirm on this host' }))
   await waitFor(() =>
     expect(
@@ -177,9 +181,16 @@ it('drops a late policy reply after the selected project changes', async () => {
       project={{ ...project, key: 'other', name: 'Other' }}
     />
   )
-  await waitFor(() => expect(screen.getByText(/Manual · generation 7/)).toBeTruthy())
+  await waitFor(() => expect(screen.getByText('Manual approval required')).toBeTruthy())
   await act(async () => first.resolve(policy))
-  expect(screen.getByText(/Manual · generation 7/)).toBeTruthy()
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Allow project agents…' }))
+  )
+  expect(projectTaskCall).toHaveBeenLastCalledWith(
+    other,
+    'policy.propose',
+    expect.objectContaining({ expectedGeneration: 7 })
+  )
 })
 
 it('switches an expiring grant to manual review at its expiry', async () => {
@@ -210,9 +221,9 @@ it('switches an expiring grant to manual review at its expiry', async () => {
   await act(async () => {
     render(<ProjectTaskDelegationControls client={client} project={project} />)
   })
-  expect(screen.getByText(/Delegated policy · generation 3/)).toBeTruthy()
+  expect(screen.getByText(/Selected agent allowed/)).toBeTruthy()
   await act(async () => vi.advanceTimersByTime(1_000))
-  expect(screen.getByText(/Manual review required · grant expired/)).toBeTruthy()
+  expect(screen.getByText(/Manual approval required · previous permission expired/)).toBeTruthy()
 })
 
 it('shows a project-wide grant as active until revoked without an expiry timer', async () => {
@@ -237,7 +248,9 @@ it('shows a project-wide grant as active until revoked without an expiry timer',
     }
   })
   render(<ProjectTaskDelegationControls client={client} project={project} />)
-  await waitFor(() => expect(screen.getByText(/Agents allowed · generation 3/)).toBeTruthy())
-  expect(screen.getByText(/until revoked/)).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Manual approval…' })).toBeTruthy()
+  await waitFor(() => expect(screen.getByText('Project agents allowed')).toBeTruthy())
+  expect(screen.getByText(/new tasks.*stays on until you switch to manual approval/)).toBeTruthy()
+  expect(screen.queryByText(/generation/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Allow project agents…' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Switch to manual approval…' })).toBeTruthy()
 })

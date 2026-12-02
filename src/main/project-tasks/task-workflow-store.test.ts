@@ -148,6 +148,23 @@ describe('project task workflow gates', () => {
     expect(db.db.prepare('SELECT COUNT(*) AS n FROM project_task_attempts').get()?.n).toBe(0)
     expect(projectTaskWorkflow(store, 'project-test', task, true).events).toEqual([])
   })
+  it('includes exact blocking child revisions in mobile board summaries', () => {
+    const { store, task } = setup()
+    const child = {
+      ...task,
+      id: 'task-22222222-2222-4222-8222-222222222222',
+      parent: task.id,
+      revision: 'b'.repeat(64),
+      path: 'docs/tasks/two/task.md'
+    }
+    store.register('project-test', '/synthetic', child)
+    store.syncGraph('project-test', '/synthetic', [task, child])
+    const blocked = [{ taskId: child.id, revision: child.revision }]
+    expect(projectTaskWorkflow(store, 'project-test', task).blockingTasks).toEqual(blocked)
+    expect(projectTaskWorkflow(store, 'project-test', task, true).blockingTasks).toEqual(blocked)
+    store.moveManual('project-test', child, 'done', 'Operator verified child result and checks')
+    expect(projectTaskWorkflow(store, 'project-test', task, true).blockingTasks).toEqual([])
+  })
   it('binds one attempt, records runtime completion, but never auto-accepts work', () => {
     const { db, store, task } = setup()
     expect(() => store.prepare('project-test', task, 'run_legacy_local', [])).toThrow(/Approve/)

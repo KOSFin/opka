@@ -6,7 +6,10 @@ import { readArtifactFileWithinLimit } from '../../shared/artifact-file-read'
 import { resolve } from 'node:path'
 import { RuntimeClientError } from '../runtime-client'
 import { printResult } from '../format'
-import { PROJECT_TASK_DELEGATION_CAPABILITY } from '../../shared/project-task-delegation'
+import {
+  PROJECT_TASK_DELEGATION_CAPABILITY,
+  PROJECT_TASK_DELEGATED_CLI_METHODS
+} from '../../shared/project-task-delegation'
 import { readInjectedAgentSessionId } from '../../shared/agent-session-caller-env'
 
 export async function requireProjectTaskDelegationHost(ctx: HandlerContext): Promise<void> {
@@ -19,14 +22,6 @@ export async function requireProjectTaskDelegationHost(ctx: HandlerContext): Pro
     )
   }
 }
-const methods: Readonly<Record<string, string>> = {
-  'approve-plan': 'projectTask.approveDelegated',
-  snapshot: 'projectTask.resultSnapshot',
-  'assign-review': 'projectTask.reviewAssign',
-  'submit-review': 'projectTask.reviewSubmit',
-  decide: 'projectTask.decideDelegated',
-  resume: 'projectTask.resumeDelegated'
-}
 export const projectTaskDelegationHandler: CommandHandler = async (ctx) => {
   if (ctx.client.isRemote) {
     throw new RuntimeClientError(
@@ -36,7 +31,7 @@ export const projectTaskDelegationHandler: CommandHandler = async (ctx) => {
   }
   await requireProjectTaskDelegationHost(ctx)
   const action = getRequiredStringFlag(ctx.flags, 'action')
-  const method = methods[action]
+  const method = PROJECT_TASK_DELEGATED_CLI_METHODS[action]
   if (!method) {
     throw new RuntimeClientError(
       'invalid_argument',

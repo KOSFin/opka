@@ -1,3 +1,5 @@
+import { currentTaskRelations } from './task-current-relations'
+import { taskResultAccepted } from './task-authorization'
 import { taskAuthorizationView } from './task-authorization-view'
 import type { DelegationContext } from './task-delegation-policy'
 import type { ProjectTaskEntry } from '../../shared/project-task-contract'
@@ -45,6 +47,16 @@ export function projectTaskWorkflow(
   return {
     ...(context ? { authorization: taskAuthorizationView(store, projectId, task, context) } : {}),
     taskId: task.id,
+    blockingAttemptId: store.blockingAttempt(projectId, task.id),
+    blockingTasks: currentTaskRelations(store, projectId, task.id).flatMap((id) => {
+      const row = store.native.db
+        .prepare('SELECT current_revision FROM project_task_items WHERE project_id=? AND task_id=?')
+        .get(projectId, id)
+      const revision = typeof row?.current_revision === 'string' ? row.current_revision : null
+      return revision && taskResultAccepted(store, projectId, { id, revision })
+        ? []
+        : [{ taskId: id, revision }]
+    }),
     phase: state.phase,
     archived: state.archived === 1,
     approvedRevision: state.approved_revision,

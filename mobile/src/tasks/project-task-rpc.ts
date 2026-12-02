@@ -17,6 +17,10 @@ export const taskSchema = z.object({
   source: z.string().optional(),
   workflow: z.object({
     phase: z.string(),
+    blockingAttemptId: z.string().nullable().optional(),
+    blockingTasks: z
+      .array(z.object({ taskId: z.string(), revision: z.string().nullable() }))
+      .optional(),
     archived: z.boolean(),
     revisionChanged: z.boolean(),
     attempts: z.array(
@@ -27,6 +31,7 @@ export const taskSchema = z.object({
         session: z
           .object({
             address: z.string().nullable().optional(),
+            released: z.boolean().optional(),
             blocker: z.string().nullable(),
             reportPath: z.string().nullable()
           })

@@ -176,6 +176,8 @@ export const EXECUTION_HOST_METHODS = [
   'projectTask.policy.propose',
   'projectTask.policy.confirm',
   'projectTask.approve',
+  'projectTask.inspectSession',
+  'projectTask.releaseSession',
   'projectTask.decide',
   'repo.baseRefDefault',
   'repo.gitAvailable',

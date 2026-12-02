@@ -1,3 +1,4 @@
+import { ProjectTaskRecovery } from './ProjectTaskRecovery'
 import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { ChevronRight } from 'lucide-react-native'
@@ -60,6 +61,17 @@ export function ProjectTaskDetail(props: Props) {
             {projectTaskPhaseLabel(task.workflow.phase)}
             {task.workflow.revisionChanged ? ' · Plan changed' : ''}
           </Text>
+          {task.workflow.blockingTasks?.length ? (
+            <Text style={styles.notice}>
+              Child tasks or dependencies awaiting acceptance:{' '}
+              {task.workflow.blockingTasks
+                .map((entry) => `${entry.taskId}, revision ${entry.revision ?? 'missing document'}`)
+                .join('; ')}
+            </Text>
+          ) : null}
+          {task.workflow.revisionChanged || task.workflow.phase === 'draft' ? (
+            <Text style={styles.notice}>Approve current revision: {task.revision}</Text>
+          ) : null}
           <MobileMarkdown content={props.body} fallback="Loading task…" />
           <ProjectTaskCardActions {...props} content={props.content ?? ''} />
           <ProjectTaskLaunch {...props} />
@@ -73,7 +85,10 @@ export function ProjectTaskDetail(props: Props) {
               ) : null}
               {task.workflow.attempts.map((attempt) => (
                 <View style={styles.row} key={attempt.id}>
-                  <Text style={styles.text}>{attempt.nativeStatus}</Text>
+                  <Text style={styles.text}>
+                    {attempt.session?.released ? 'Released for continuation' : attempt.nativeStatus}
+                  </Text>
+                  <Text style={styles.meta}>Attempt: {attempt.id}</Text>
                   {attempt.session?.address || attempt.terminal ? (
                     <ProjectTaskSessionLink
                       client={props.client}
@@ -84,6 +99,27 @@ export function ProjectTaskDetail(props: Props) {
                   ) : (
                     <Text style={styles.meta}>No agent session recorded</Text>
                   )}
+                  {attempt.session &&
+                  !attempt.session.released &&
+                  attempt.nativeStatus !== 'completed' &&
+                  !attempt.session.reportPath ? (
+                    <ProjectTaskRecovery
+                      key={JSON.stringify([
+                        props.hostId,
+                        props.worktree,
+                        props.executionHostId,
+                        props.task.revision,
+                        attempt.id
+                      ])}
+                      client={props.client}
+                      connected={props.connected}
+                      worktree={props.worktree}
+                      executionHostId={props.executionHostId}
+                      task={task}
+                      attemptId={attempt.id}
+                      onDone={props.onDone}
+                    />
+                  ) : null}
                   {attempt.session?.blocker ? (
                     <Text style={styles.notice}>{attempt.session.blocker}</Text>
                   ) : null}

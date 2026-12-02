@@ -161,7 +161,7 @@ jobs:
           set -euo pipefail
           bash config/scripts/codex-replay-ci-build.sh linux-x64
           sha256sum .build/codex-routing-replay/linux-x64/{cli-proxy-api,engine.zip,manifest.json} > out/native-transport/engine-hashes.txt
-          printf '%s  %s\n' 'c1d99badcaeaa40dc7f7b304053ffd4586289710fc81b31743d171b2fcb2a077' '.build/codex-routing-replay/linux-x64/cli-proxy-api' 'd99c92e20ca5b4f529eb8493391ea1b6caad9feaeba8a34718ed8410d68e843c' '.build/codex-routing-replay/linux-x64/engine.zip' 'a6940772785e11e6b59b185a441f737510206811833e99e04be0b8c49425d16c' '.build/codex-routing-replay/linux-x64/manifest.json' | sha256sum -c -
+          printf '%s  %s\n' '7622fd2fb048e3e77f83d316fcba6f35ac10259606997bbe985419e3e4a00908' '.build/codex-routing-replay/linux-x64/cli-proxy-api' '1c176f897838903b6cc38971c18c16d5484d0ac332704fb5ceac99ec93607948' '.build/codex-routing-replay/linux-x64/engine.zip' '10ebf9b4927fa03dcc002af6cc12d0c8fcd2413bf6d3d521ec5a3a322064cc23' '.build/codex-routing-replay/linux-x64/manifest.json' | sha256sum -c -
       - name: Qualify public Codex opaque compact and resumed request in isolation
         if: matrix.group == 'native-replay'
         shell: bash

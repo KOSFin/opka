@@ -24,6 +24,7 @@ import { releaseNativeCliAccountLaunch } from './native-cli-account-launch'
 import type { NativeCliAccountLaunch } from '../../shared/native-cli-account-launch'
 
 const routingHooks = vi.hoisted(() => ({
+  version: vi.fn(),
   provider: vi.fn(),
   verify: vi.fn(),
   boundary: vi.fn(),
@@ -36,7 +37,7 @@ vi.mock('../codex-routing/native-codex-status-hooks', () => ({
   prepareNativeCodexStatusHooks: vi.fn(async () => {})
 }))
 vi.mock('../agent-cli-version-probe', () => ({
-  readAgentCliVersion: async () => ({ version: '0.166.0' })
+  readAgentCliVersion: routingHooks.version
 }))
 vi.mock('../codex/native-cli-auth-environment', () => ({
   readNativeCodexModelProvider: routingHooks.provider,
@@ -53,6 +54,7 @@ vi.mock('../codex-routing/codex-engine-capability', () => ({
 }))
 
 export function nativeRoutingHooks(): {
+  version: Mock
   provider: Mock
   verify: Mock
   boundary: Mock
@@ -67,7 +69,10 @@ export const parentProof = {
   paneKey: 'pane-native',
   terminalTaskProof: 'a'.repeat(64)
 }
-export async function nativeRoutingFixture() {
+export async function nativeRoutingFixture(
+  engineSettings?: Parameters<typeof engineHostFixture>[1]
+) {
+  routingHooks.version.mockReset().mockResolvedValue({ version: '0.166.0' })
   routingHooks.provider.mockReset().mockResolvedValue('openai')
   routingHooks.supported.mockReset().mockReturnValue(true)
   routingHooks.verify.mockReset().mockReturnValue({
@@ -83,7 +88,7 @@ export async function nativeRoutingFixture() {
     snapshot: () => ({ canSwitch: () => true, onBoundaryAccepted: () => {} }),
     dispose: vi.fn()
   }))
-  const f = engineHostFixture()
+  const f = engineHostFixture(1000, engineSettings)
   await f.host.stop()
   const settings = createGlobalSettingsFixture({
     workspaceDir: f.directory,

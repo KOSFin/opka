@@ -1,14 +1,59 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useAppStore } from '@/store'
 import { callRuntimeRpc } from '@/runtime/runtime-rpc-client'
 import type { ProjectTaskCatalog } from '../../../../shared/project-task-catalog'
-import type { RuntimeClientTarget } from '../../../../shared/runtime-client-target'
 import { projectTaskError, taskProjectKey, type TaskProjectScope } from './project-task-projects'
 import { TaskSnapshotCache } from './project-task-snapshot-cache'
+import { projectTaskBoardKey, subscribeProjectTaskPairing } from './project-task-client'
+import {
+  onRuntimeEnvironmentRevisionsChanged,
+  onRuntimeEnvironmentsRetired
+} from '@/runtime/runtime-environment-revision'
 
-const catalogs = new TaskSnapshotCache<TaskProjectScope[]>(1024 * 1024, 4)
+const catalogs = new TaskSnapshotCache<TaskProjectScope[]>(1024 * 1024, 32)
+const clearRetiredCatalogs = (ids: readonly string[]) =>
+  catalogs.invalidateMatching((key) =>
+    ids.some((id) => key.startsWith(`${JSON.stringify(['environment', id])}:`))
+  )
+onRuntimeEnvironmentsRetired(clearRetiredCatalogs)
+onRuntimeEnvironmentRevisionsChanged(clearRetiredCatalogs)
+const catalogSources = () =>
+  [
+    { label: 'This computer', target: { kind: 'local' } as const, pairingRevision: undefined },
+    ...useAppStore.getState().runtimeEnvironments.map((entry) => ({
+      label: entry.name,
+      target: { kind: 'environment', environmentId: entry.id } as const,
+      pairingRevision: entry.pairingRevision ?? entry.createdAt
+    }))
+  ].map((source) => ({
+    ...source,
+    key: projectTaskBoardKey(source.target, '', source.pairingRevision ?? null)
+  }))
+const retainedCatalogs = () => catalogSources().flatMap((source) => catalogs.peek(source.key) ?? [])
 
 export function useTaskProjectCatalog() {
+  const savedIdentity = useAppStore((state) =>
+    JSON.stringify(
+      state.runtimeEnvironments
+        .map((entry) => [entry.id, entry.pairingRevision ?? entry.createdAt])
+        .sort()
+    )
+  )
+  const pairingKeys = useSyncExternalStore(subscribeProjectTaskPairing, () =>
+    JSON.stringify(
+      useAppStore
+        .getState()
+        .runtimeEnvironments.map((entry) =>
+          projectTaskBoardKey(
+            { kind: 'environment', environmentId: entry.id },
+            '',
+            entry.pairingRevision ?? entry.createdAt
+          )
+        )
+        .sort()
+    )
+  )
+  const key = JSON.stringify([savedIdentity, pairingKeys])
   const sourceRevision = useAppStore((state) =>
     JSON.stringify(
       state.runtimeEnvironments
@@ -38,29 +83,22 @@ export function useTaskProjectCatalog() {
       state.projectGroups.map((group) => [group.id, group.name, group.executionHostId]).sort()
     ])
   )
-  const key = JSON.stringify([sourceRevision, rootRevision])
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => {
-    catalogs.invalidate(key)
     setRevision((value) => value + 1)
-  }, [key])
+  }, [])
   const [projects, setProjects] = useState<TaskProjectScope[]>([])
   const [errors, setErrors] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [loadedKey, setLoadedKey] = useState('')
   useEffect(() => {
     let cancelled = false
-    const sources = [
-      { label: 'This computer', target: { kind: 'local' } as const },
-      ...useAppStore.getState().runtimeEnvironments.map((entry) => ({
-        label: entry.name,
-        target: { kind: 'environment', environmentId: entry.id } as const
-      }))
-    ]
+    const sources = catalogSources()
     setLoading(true)
     const next: TaskProjectScope[] = [],
       failures: string[] = []
     const settled = new Set<string>()
+    const failed = new Set<string>()
     const publish = () => {
       if (cancelled) {
         return
@@ -68,14 +106,13 @@ export function useTaskProjectCatalog() {
       const sorted = [...next].sort(
         (a, b) => a.name.localeCompare(b.name) || a.hostLabel.localeCompare(b.hostLabel)
       )
-      const retained = catalogs.peek(key) ?? []
+      const retained = sources.flatMap((source) => catalogs.peek(source.key) ?? [])
       const scopes = [
         ...sorted,
         ...retained.filter(
           (old) =>
             !sorted.some((entry) => entry.key === old.key) &&
-            (!settled.has(JSON.stringify(old.target)) ||
-              failures.some((failure) => failure.startsWith(`${old.hostLabel}:`)))
+            (!settled.has(JSON.stringify(old.target)) || failed.has(JSON.stringify(old.target)))
         )
       ]
       setProjects(scopes)
@@ -83,26 +120,58 @@ export function useTaskProjectCatalog() {
       setErrors([...failures])
       return scopes
     }
-    const load = async (target: RuntimeClientTarget, label: string) => {
+    const load = async ({
+      target,
+      label,
+      pairingRevision,
+      key: sourceKey
+    }: (typeof sources)[number]) => {
       try {
+        const assertCurrent = () => {
+          if (target.kind !== 'environment') {
+            return
+          }
+          const current = useAppStore
+            .getState()
+            .runtimeEnvironments.find((entry) => entry.id === target.environmentId)
+          if (!current || (current.pairingRevision ?? current.createdAt) !== pairingRevision) {
+            throw new Error('Host pairing changed; refresh the task view')
+          }
+        }
+        assertCurrent()
         const catalog = await callRuntimeRpc<ProjectTaskCatalog>(
           target,
           'projectTask.catalog',
           undefined,
-          { timeoutMs: 12000 }
+          {
+            timeoutMs: 12000,
+            expectedEnvironmentPairingRevision: pairingRevision,
+            beforeSend: assertCurrent
+          }
         )
+        assertCurrent()
+        if (cancelled) {
+          return
+        }
         if (catalog.truncated) {
+          failed.add(JSON.stringify(target))
           failures.push(`${label}: project limit reached. Not all projects are shown.`)
         }
-        next.push(
-          ...catalog.projects.map((project) => ({
-            ...project,
-            target,
-            hostLabel: label,
-            key: taskProjectKey(target, project.root)
-          }))
-        )
+        const scopes = catalog.projects.map((project) => ({
+          ...project,
+          target,
+          hostLabel: label,
+          key: taskProjectKey(target, project.root)
+        }))
+        next.push(...scopes)
+        const retained = catalog.truncated
+          ? (catalogs.peek(sourceKey) ?? []).filter(
+              (old) => !scopes.some((scope) => scope.key === old.key)
+            )
+          : []
+        await catalogs.load(sourceKey, async () => [...scopes, ...retained])
       } catch (error) {
+        failed.add(JSON.stringify(target))
         failures.push(`${label}: ${projectTaskError(error)}`)
       }
       settled.add(JSON.stringify(target))
@@ -113,15 +182,10 @@ export function useTaskProjectCatalog() {
         if (cancelled) {
           return
         }
-        await Promise.all(
-          sources.slice(i, i + 2).map((source) => load(source.target, source.label))
-        )
+        await Promise.all(sources.slice(i, i + 2).map(load))
       }
       if (!cancelled) {
-        const scopes = publish()
-        if (scopes) {
-          await catalogs.load(key, async () => scopes)
-        }
+        publish()
         if (!cancelled) {
           setLoading(false)
         }
@@ -132,7 +196,7 @@ export function useTaskProjectCatalog() {
     }
   }, [sourceRevision, rootRevision, revision, key])
   return {
-    projects: loadedKey === key ? projects : (catalogs.peek(key) ?? []),
+    projects: loadedKey === key ? projects : retainedCatalogs(),
     errors,
     loading,
     refresh,

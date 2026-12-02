@@ -1,3 +1,4 @@
+import { PROJECT_TASK_SESSION_METHODS } from './rpc/methods/project-task-session'
 import { randomUUID } from 'node:crypto'
 import { spawnProcess } from '@orca/process-host'
 import { once } from 'node:events'
@@ -323,6 +324,24 @@ it('permits an agent on its board and rejects another board on the same host', a
     expect((await dispatcher.dispatch(approval())).ok).toBe(false)
     vi.mocked(h.runtime.resolveRuntimeFileTarget).mockResolvedValue(original)
     expect((await dispatcher.dispatch(approval())).ok).toBe(true)
+    const sessions = new RpcDispatcher({
+      runtime: h.runtime,
+      methods: PROJECT_TASK_SESSION_METHODS
+    })
+    const claim = () =>
+      orchestrationRequest(
+        'projectTask.claim',
+        {
+          ...target(),
+          id: task.id,
+          revision: task.revision,
+          delegationCapability: cap
+        },
+        { sessionId: SESSION_X }
+      )
+    expect((await sessions.dispatch(claim(), { caller: { kind: 'local-cli' } })).ok).toBe(true)
+    expect((await sessions.dispatch(claim(), { caller: { kind: 'local-cli' } })).ok).toBe(true)
+    expect(h.db.db.prepare('SELECT COUNT(*) AS n FROM project_task_attempts').get()?.n).toBe(1)
   } finally {
     await rm(otherRoot, { recursive: true, force: true })
   }

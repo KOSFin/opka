@@ -8,9 +8,16 @@ import { readProjectTaskBoard, cachedProjectTaskBoard } from './project-task-cli
 import { useTaskProjectOverview } from './use-task-project-overview'
 
 vi.mock('./project-task-client', () => ({
+  captureProjectTaskReadIdentity: vi.fn(() => ({ pairingRevision: undefined })),
+  projectTaskBoardKey: vi.fn((target, selector) => JSON.stringify([target, selector])),
+  subscribeProjectTaskPairing: vi.fn(() => () => {}),
   readProjectTaskBoard: vi.fn(),
   cachedProjectTaskBoard: vi.fn()
 }))
+vi.mock('@/store', async () => {
+  const { create } = await import('zustand')
+  return { useAppStore: create(() => ({ runtimeEnvironments: [] })) }
+})
 const projects: TaskProjectScope[] = [
   {
     key: 'local',

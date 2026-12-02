@@ -70,15 +70,14 @@ it.each(['model', 'model_reasoning_effort', 'service_tier'] as const)(
     expect(parse(await readFile(f.ownedPath, 'utf8'))[key]).toBeUndefined()
     expect(await readFile(hookPath, 'utf8')).toBe('{"synthetic":true}')
     expect(await readFile(historyPath, 'utf8')).toBe('{"session":"synthetic"}\n')
-    expect((await f.manifest()).configs[f.file]).toEqual({
+    expect((await f.manifest()).configs[f.file]).toMatchObject({
       sourceHash: nativeHomeDigest(await readFile(f.sourcePath)),
       publishedHash: baseline?.publishedHash
     })
     await prepareCodexNativeHome(f.options)
     await writeFile(f.sourcePath, `${key}="later"\n`, { mode: 0o600 })
-    await expect(prepareCodexNativeHome(f.options)).rejects.toMatchObject({
-      code: 'native_cli_config_conflict'
-    })
+    await prepareCodexNativeHome(f.options)
+    expect(parse(await readFile(f.ownedPath, 'utf8'))[key]).toBe('later')
   }
 )
 

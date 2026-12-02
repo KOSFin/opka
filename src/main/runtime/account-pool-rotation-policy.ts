@@ -6,6 +6,29 @@ import {
   type AccountPoolAdmission
 } from './orchestration/account-pool-admission'
 
+/** Keep the bootstrap preference only while it can still be admitted. */
+export function selectAccountPoolBootstrapMember(
+  db: Database.Database,
+  admission: AccountPoolAdmission,
+  accountId: string
+) {
+  const { policy } = admission
+  try {
+    return selectAccountPoolMember(db, {
+      ...admission,
+      policy: {
+        ...policy,
+        members: policy.members.filter((member) => member.accountId === accountId)
+      }
+    })
+  } catch (error) {
+    if (error instanceof OrchestrationError && error.code === 'account_pool_unavailable') {
+      return undefined
+    }
+    throw error
+  }
+}
+
 export function isAccountPoolMemberHealthy(
   policy: AccountPoolPolicy,
   candidates: readonly AccountPoolCandidate[],

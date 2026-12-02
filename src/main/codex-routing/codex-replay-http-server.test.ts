@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readlink, rm } from 'node:fs/promises'
 import { createServer, request, type IncomingMessage, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises'
 import { constants as zlibConstants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createCodexRoutingHttpServer } from './codex-routing-http-server'
-import { CodexReplaySpoolBudget } from './codex-replay-spool'
+import { CodexReplayAdmissionError, CodexReplaySpoolBudget } from './codex-replay-spool'
 
 const token = 'synthetic-replay-session-1234567890123456'
 const engineKey = 'synthetic-replay-engine-1234567890123456'
@@ -441,6 +441,186 @@ it('isolates a local error to its held session while healthy and new sessions re
   expect(await readdir(directory)).toEqual([])
   expect(cleanup).not.toHaveBeenCalled()
 })
+
+it('preserves a large image across a quota retry and cleans up interrupted and disk-limited uploads', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'synthetic-native-image-retry-'))
+  directories.push(directory)
+  const replayBudget = new CodexReplaySpoolBudget(directory, 512 * 1024 * 1024, () => {})
+  const chunk = Buffer.alloc(64 * 1024, 0x41)
+  const imageChunks = 272 // 17 MiB, beyond the legacy 16 MiB ingress limit.
+  const healthyToken = 'synthetic-healthy-image-session-1234567890123456'
+  const completed = 'event: response.completed\ndata: {"type":"response.completed"}\n\n'
+  const observed: { account: string | undefined; bytes: number; sha256: string }[] = []
+  const empty = { active: 0, large: 0, reservedBytes: 0 }
+  function* imageRequest(model: string, complete = true): Generator<Buffer> {
+    yield Buffer.from(
+      `{"model":"${model}","stream":true,"input":[{"role":"user","content":[{"type":"input_text","text":"exact attached history"},{"type":"input_image","image_url":"data:image/png;base64,`
+    )
+    for (let index = 0; index < imageChunks; index++) {
+      yield chunk
+    }
+    if (complete) {
+      yield Buffer.from('"}]}]}')
+    }
+  }
+  function expectedRequest(account: string, model: string) {
+    const hash = createHash('sha256')
+    let bytes = 0
+    for (const section of imageRequest(model)) {
+      hash.update(section)
+      bytes += section.length
+    }
+    return { account: `Bearer ${account}`, bytes, sha256: hash.digest('hex') }
+  }
+  const engine = await listen(
+    createServer(async (req, res) => {
+      const hash = createHash('sha256')
+      let bytes = 0
+      for await (const body of req) {
+        hash.update(body)
+        bytes += body.length
+      }
+      const account = req.headers.authorization
+      observed.push({ account, bytes, sha256: hash.digest('hex') })
+      const rejected = account === `Bearer ${engineKey}`
+      res.writeHead(rejected ? 429 : 200, {
+        'content-type': rejected ? 'application/json' : 'text/event-stream',
+        trailer: 'x-orca-provider-terminal-v1'
+      })
+      res.addTrailers({ 'x-orca-provider-terminal-v1': '1' })
+      res.end(rejected ? '{"error":{"code":"usage_limit_reached"}}' : completed)
+    })
+  )
+  const finish = vi.fn()
+  const hold = vi.fn(async () => {})
+  const cleanup = vi.fn()
+  const route = { port: Number(new URL(engine).port), finish, holdUntilOwnerExit: hold }
+  const keyB = `${engineKey}-replacement`
+  const healthyKey = `${engineKey}-healthy`
+  const retry = vi.fn(async () => ({
+    ...route,
+    clientKey: keyB,
+    prefix: 'b',
+    quotaIdentity: 'b'
+  }))
+  const prepare = vi.fn((session: string) =>
+    session === healthyToken
+      ? { ...route, clientKey: healthyKey, prefix: 'healthy' }
+      : {
+          ...route,
+          clientKey: engineKey,
+          prefix: 'a',
+          quotaIdentity: 'a',
+          retryRejectedQuota: retry
+        }
+  )
+  const front = await listen(
+    createCodexRoutingHttpServer({
+      maxConcurrent: 1,
+      maxRequestBytes: 16 * 1024 * 1024,
+      maxResponseBytes: 4096,
+      responseHeaderTimeoutMs: 30_000,
+      onCleanupUnverifiable: cleanup,
+      replayBudget,
+      prepare
+    })
+  )
+  const url = `${front}/v1/responses`
+  const post = (session: string, body: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${session}` },
+      body,
+      signal: AbortSignal.timeout(10_000)
+    })
+  const uploadOptions = { method: 'POST', headers: { authorization: `Bearer ${token}` } }
+  const cancelledResponse = vi.fn((response: IncomingMessage) => response.resume())
+  const pending = request(url, uploadOptions, cancelledResponse)
+  const closed = new Promise<void>((resolve) => pending.once('close', resolve))
+  pending.on('error', () => {})
+  try {
+    for (const section of imageRequest('native', false)) {
+      if (!pending.write(section)) {
+        await once(pending, 'drain')
+      }
+    }
+    await vi.waitFor(
+      () => {
+        expect(replayBudget.snapshot()).toMatchObject({ active: 1, large: 1 })
+        expect(replayBudget.snapshot().reservedBytes).toBeGreaterThan(32 * 1024 * 1024)
+      },
+      { timeout: 10_000 }
+    )
+    expect(prepare).not.toHaveBeenCalled()
+    expect(observed).toEqual([])
+
+    const healthy = await post(healthyToken, '{"model":"native","stream":true,"input":[]}')
+    expect(healthy.status).toBe(200)
+    expect(await healthy.text()).toBe(completed)
+    await vi.waitFor(() => expect(replayBudget.snapshot()).toMatchObject({ active: 1, large: 1 }))
+
+    pending.destroy()
+    await closed
+    await vi.waitFor(() => expect(replayBudget.snapshot()).toEqual(empty))
+    expect(cancelledResponse).not.toHaveBeenCalled()
+    expect(prepare.mock.calls.map(([session]) => session)).toEqual([healthyToken])
+    expect(observed.map(({ account }) => account)).toEqual([`Bearer ${healthyKey}`])
+    expect(retry).not.toHaveBeenCalled()
+  } finally {
+    pending.destroy()
+  }
+
+  const assertDiskFree = replayBudget.assertDiskFree.bind(replayBudget)
+  const diskGuard = vi.spyOn(replayBudget, 'assertDiskFree').mockImplementation(async (bytes) => {
+    if (replayBudget.snapshot().reservedBytes > 128 * 1024) {
+      throw new CodexReplayAdmissionError(507, 'Native replay spool disk is full.')
+    }
+    await assertDiskFree(bytes)
+  })
+  try {
+    const diskLimited = await post(
+      token,
+      `{"model":"native","stream":true,"input":[{"content":"${'A'.repeat(256 * 1024)}"}]}`
+    )
+    expect(diskLimited.status).toBe(507)
+    expect(await diskLimited.text()).toContain('Native replay spool disk is full.')
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(observed).toHaveLength(1)
+    await vi.waitFor(() => expect(replayBudget.snapshot()).toEqual(empty))
+  } finally {
+    diskGuard.mockRestore()
+  }
+
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    const outgoing = request(url, uploadOptions, resolve)
+    outgoing.once('error', reject)
+    void pipeline(Readable.from(imageRequest('native')), outgoing).catch(reject)
+  })
+  expect(response.statusCode).toBe(200)
+  const output: Buffer[] = []
+  for await (const part of response) {
+    output.push(part)
+  }
+  expect(Buffer.concat(output).toString()).toBe(completed)
+  await vi.waitFor(() => expect(replayBudget.snapshot()).toEqual(empty))
+  expect(prepare.mock.calls.map(([session]) => session)).toEqual([healthyToken, token])
+  expect(retry).toHaveBeenCalledOnce()
+  expect(observed.slice(1)).toEqual([
+    expectedRequest(engineKey, 'a/native'),
+    expectedRequest(keyB, 'b/native')
+  ])
+  expect(finish).toHaveBeenCalledTimes(2)
+  expect(hold).not.toHaveBeenCalled()
+  expect(cleanup).not.toHaveBeenCalled()
+  expect(await readdir(directory)).toEqual([])
+  if (process.platform === 'linux') {
+    const fds = await readdir('/proc/self/fd')
+    const targets = await Promise.all(
+      fds.map((fd) => readlink(`/proc/self/fd/${fd}`).catch(() => ''))
+    )
+    expect(targets.some((target) => target.includes(directory))).toBe(false)
+  }
+}, 90_000)
 
 it('keeps routing available when native SSE readers stop at the completed event before engine EOF', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'synthetic-native-completed-close-'))

@@ -557,6 +557,8 @@ import {
   ProjectTaskMove,
   ProjectTaskProgress,
   ProjectTaskRename,
+  ProjectTaskSessionInspect,
+  ProjectTaskSessionRelease,
   ProjectTaskStart,
   ProjectTaskStop
 } from './project-task-workflow-params'
@@ -1385,12 +1387,14 @@ export const RPC_PARAMS_BY_METHOD = {
   'projectTask.documents': ProjectTaskDocuments,
   'projectTask.enableAgentTasks': ProjectTaskAgentIntegration,
   'projectTask.init': ProjectTaskInit,
+  'projectTask.inspectSession': ProjectTaskSessionInspect,
   'projectTask.list': ProjectTaskList,
   'projectTask.move': ProjectTaskMove,
   'projectTask.policy.confirm': TaskPolicyConfirm,
   'projectTask.policy.propose': TaskPolicyPropose,
   'projectTask.policy.read': TaskPolicyTarget,
   'projectTask.progress': ProjectTaskProgress,
+  'projectTask.releaseSession': ProjectTaskSessionRelease,
   'projectTask.rename': ProjectTaskRename,
   'projectTask.resultSnapshot': TaskResultSnapshot,
   'projectTask.resume': ProjectTaskIdentity,

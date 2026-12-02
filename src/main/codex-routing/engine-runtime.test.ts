@@ -173,7 +173,7 @@ it('references already validated engine auth without reading or changing credent
   })
   expect(readdirSync(authDirectory)).toEqual(['synthetic-record'])
   expect(readFileSync(authPath, 'utf8')).toBe('not-read-by-launcher')
-  expect(readdirSync(files.directory)).toEqual(['config.json'])
+  expect(readdirSync(files.directory).sort()).toEqual(['config.json', 'models.json'])
 })
 
 it('rejects non-loopback synthetic upstreams and invalid byte budgets', () => {
@@ -265,9 +265,11 @@ it('keeps the two-account native qualification fixture explicit, synthetic and p
       prefix: `synthetic-${account}`,
       'base-url': 'http://127.0.0.1:18992/v1',
       'request-retry': 0,
-      models: ['probe', 'probe-a', 'probe-b', 'gpt-6.1-sol', 'gpt-6.1-terra'].map((name) => ({
-        name
-      })),
+      models: ['probe', 'probe-a', 'probe-b', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-sol'].map(
+        (name) => ({
+          name
+        })
+      ),
       keys: [{ 'api-key': `synthetic-${account}`, 'disable-codex-cloaking': true }]
     }))
   )

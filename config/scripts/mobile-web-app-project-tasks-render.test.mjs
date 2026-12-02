@@ -14,6 +14,8 @@ import {
   readShellCsp
 } from './mobile-web-app-render-harness.mjs'
 import {
+  projectTaskRecoveryReplies,
+  projectTaskRecoveryTarget,
   projectWorkAccountSnapshot,
   projectWorkRenderReplies
 } from './mobile-web-app-project-work-fixtures.mjs'
@@ -55,7 +57,7 @@ afterAll(async () => {
   }
 })
 
-async function openScreen(size, section, routeParams) {
+async function openScreen(size, section, routeParams, replies = projectWorkRenderReplies) {
   const page = await browser.newPage({ viewport: { width: size.width, height: size.height } })
   const faults = []
   page.on('pageerror', (error) => faults.push(error.message))
@@ -84,7 +86,7 @@ async function openScreen(size, section, routeParams) {
       'native.clipboard.write'
     ],
     pageRoutes: ['/h/[hostId]', '/h/[hostId]/tasks', '/h/[hostId]/accounts'],
-    replies: { ...structuredClone(projectWorkRenderReplies), ...structuredClone(gitLabQaReplies) },
+    replies: { ...structuredClone(replies), ...structuredClone(gitLabQaReplies) },
     streams: ['accounts.subscribe']
   })
   await page.goto(`${origin}/`, { waitUntil: 'load' })
@@ -161,6 +163,95 @@ render.each(sizes)('project work on $name', (size) => {
       await page.getByRole('radio', { name: 'Activity', exact: true }).click()
       await page.getByText('Task created for review', { exact: true }).waitFor()
       await capture(page, size, 'activity')
+      await clean(opened)
+    } finally {
+      await page.close()
+    }
+  }, 90_000)
+  it('inspects an uncertain owner, cancels safely and explicitly transfers the exact attempt', async () => {
+    const opened = await openScreen(size, 'tasks', undefined, projectTaskRecoveryReplies)
+    const { page } = opened
+    try {
+      await page.getByText('Website integration', { exact: true }).click()
+      await page.getByText('Verify mobile navigation', { exact: true }).click()
+      await page.getByRole('button', { name: 'Inspect task owner', exact: true }).click()
+      await page
+        .getByText('Exit has not been confirmed. Its process may still be running.', {
+          exact: true
+        })
+        .waitFor()
+      await capture(page, size, 'owner-unverifiable')
+      await page.getByRole('button', { name: 'Transfer task authority', exact: true }).click()
+      await page.getByText('Transfer task authority?', { exact: true }).waitFor()
+      await page.waitForTimeout(350)
+      await capture(page, size, 'owner-transfer-confirmation')
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await page.getByText('Transfer task authority?', { exact: true }).waitFor({ state: 'hidden' })
+      let calls = await page.evaluate(() => globalThis.__orcaRenderCheckRequests)
+      expect(calls.filter((call) => call.method === 'projectTask.releaseSession')).toEqual([])
+      expect(calls.filter((call) => call.method === 'projectTask.inspectSession')).toEqual([
+        { method: 'projectTask.inspectSession', params: projectTaskRecoveryTarget }
+      ])
+      await capture(page, size, 'owner-transfer-cancelled')
+      await page.evaluate((board) => {
+        board.tasks[0].workflow.phase = 'ready'
+        board.tasks[0].workflow.attempts[0].session.released = true
+        globalThis.__orcaRenderCheckSetReply('projectTask.board', board)
+      }, structuredClone(projectTaskRecoveryReplies['projectTask.board']))
+      await page.getByRole('button', { name: 'Transfer task authority', exact: true }).click()
+      await page.getByText('Transfer task authority?', { exact: true }).waitFor()
+      await page
+        .getByRole('button', { name: 'Transfer task authority', exact: true })
+        .last()
+        .click()
+      await page.getByText('Planned · 1', { exact: true }).waitFor()
+      await page.getByText('Verify mobile navigation', { exact: true }).click()
+      await page.getByText('Released for continuation', { exact: true }).waitFor()
+      calls = await page.evaluate(() => globalThis.__orcaRenderCheckRequests)
+      expect(calls.filter((call) => call.method === 'projectTask.releaseSession')).toEqual([
+        {
+          method: 'projectTask.releaseSession',
+          params: {
+            ...projectTaskRecoveryTarget,
+            mode: 'transfer',
+            acknowledgeUnverifiable: true
+          }
+        }
+      ])
+      await capture(page, size, 'owner-released')
+      await clean(opened)
+    } finally {
+      await page.screenshot({ path: join(evidence, `${size.name}-owner-final.png`) })
+      await writeFile(
+        join(evidence, `${size.name}-owner-final.json`),
+        JSON.stringify(
+          await page.evaluate(() => ({
+            body: document.body.innerText,
+            requests: globalThis.__orcaRenderCheckRequests
+          })),
+          null,
+          2
+        )
+      )
+      await page.close()
+    }
+  }, 90_000)
+  it('keeps an unsupported host read-only', async () => {
+    const replies = structuredClone(projectTaskRecoveryReplies)
+    delete replies['projectTask.inspectSession']
+    const opened = await openScreen(size, 'tasks', undefined, replies)
+    const { page } = opened
+    try {
+      await page.getByText('Website integration', { exact: true }).click()
+      await page.getByText('Verify mobile navigation', { exact: true }).click()
+      await page.getByRole('button', { name: 'Inspect task owner', exact: true }).click()
+      await page.getByRole('alert').waitFor()
+      expect(
+        await page.getByRole('button', { name: 'Transfer task authority', exact: true }).count()
+      ).toBe(0)
+      const calls = await page.evaluate(() => globalThis.__orcaRenderCheckRequests)
+      expect(calls.filter((call) => call.method === 'projectTask.releaseSession')).toEqual([])
+      await capture(page, size, 'owner-unsupported-host')
       await clean(opened)
     } finally {
       await page.close()

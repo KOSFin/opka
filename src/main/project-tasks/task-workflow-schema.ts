@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS project_task_session_attempts (
   owner_key TEXT NOT NULL, owner_address TEXT,
   checkpoint_path TEXT, report_path TEXT, blocker TEXT, result_hash TEXT
 );
+CREATE TABLE IF NOT EXISTS project_task_session_owners (
+  attempt_id TEXT PRIMARY KEY REFERENCES project_task_attempts(id), identity_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS project_task_events (
   sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE,
   project_id TEXT NOT NULL, task_id TEXT NOT NULL, revision TEXT NOT NULL,
@@ -40,14 +43,18 @@ CREATE TABLE IF NOT EXISTS project_task_events (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_project_task_events_task ON project_task_events(project_id,task_id,sequence);
-CREATE TRIGGER IF NOT EXISTS trg_project_task_document_discovered AFTER INSERT ON project_task_items
+DROP TRIGGER IF EXISTS trg_project_task_document_discovered;
+DROP TRIGGER IF EXISTS trg_project_task_document_changed;
+CREATE TRIGGER trg_project_task_document_discovered AFTER INSERT ON project_task_items
+WHEN NOT EXISTS (SELECT 1 FROM project_task_events WHERE event_key='document:' || NEW.project_id || ':' || NEW.task_id || ':' || NEW.current_revision || ':' || NEW.document_path)
 BEGIN
   INSERT OR IGNORE INTO project_task_events(event_key,project_id,task_id,revision,kind,detail)
   VALUES ('document:' || NEW.project_id || ':' || NEW.task_id || ':' || NEW.current_revision || ':' || NEW.document_path,
     NEW.project_id,NEW.task_id,NEW.current_revision,'document.indexed',NEW.document_path);
 END;
-CREATE TRIGGER IF NOT EXISTS trg_project_task_document_changed AFTER UPDATE OF current_revision,document_path ON project_task_items
-WHEN OLD.current_revision<>NEW.current_revision OR OLD.document_path<>NEW.document_path
+CREATE TRIGGER trg_project_task_document_changed AFTER UPDATE OF current_revision,document_path ON project_task_items
+WHEN (OLD.current_revision<>NEW.current_revision OR OLD.document_path<>NEW.document_path)
+AND NOT EXISTS (SELECT 1 FROM project_task_events WHERE event_key='document:' || NEW.project_id || ':' || NEW.task_id || ':' || NEW.current_revision || ':' || NEW.document_path)
 BEGIN
   INSERT OR IGNORE INTO project_task_events(event_key,project_id,task_id,revision,kind,detail)
   VALUES ('document:' || NEW.project_id || ':' || NEW.task_id || ':' || NEW.current_revision || ':' || NEW.document_path,

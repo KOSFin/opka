@@ -96,6 +96,8 @@ export async function launchHeadlessPairedRuntimeHost(
   options: {
     agentBrowserSocketParent?: string
     executablePath?: string
+    /** Main entry arguments when executablePath is an isolated, unpackaged Electron binary. */
+    electronArgs?: string[]
     /**
      * `mobile` makes `offer` a phone pairing (`orca serve --mobile-pairing`). It is the host's only
      * offer, so no desktop can pair to such a host: a desktop plus a direct phone is unsupported.
@@ -136,11 +138,20 @@ export async function launchHeadlessPairedRuntimeHost(
       isolation.env.AGENT_BROWSER_SOCKET_DIR = agentBrowserSocketDir
     }
     const mainPath = path.join(process.cwd(), 'out', 'main', 'index.js')
+    const electronArgs =
+      options.electronArgs ??
+      (options.executablePath ? [] : getOrcaElectronLaunchArgs(mainPath, false))
+    const launchEnv: Record<string, string> = {}
+    for (const [key, value] of Object.entries(isolation.env)) {
+      if (value !== undefined) {
+        launchEnv[key] = value
+      }
+    }
     const launchServeProcess = (): Promise<ElectronApplication> =>
       electron.launch({
         ...(options.executablePath ? { executablePath: options.executablePath } : {}),
         args: [
-          ...(options.executablePath ? [] : getOrcaElectronLaunchArgs(mainPath, false)),
+          ...electronArgs,
           '--serve',
           '--serve-json',
           '--serve-port',
@@ -149,19 +160,21 @@ export async function launchHeadlessPairedRuntimeHost(
           '127.0.0.1',
           ...(options.pairingScope === 'mobile' ? ['--serve-mobile-pairing'] : [])
         ],
-        env: isolation.env
+        env: launchEnv
       })
-    app = await launchServeProcess()
+    const launched = await launchServeProcess()
+    app = launched
     const [offer] = await Promise.all([
-      readPairingOffer(app),
+      readPairingOffer(launched),
       retryTransientMainEvaluate(() =>
-        app.evaluate(({ app: electronApp }) => electronApp.getPath('home'))
+        launched.evaluate(({ app: electronApp }) => electronApp.getPath('home'))
       ).then((home) => assertElectronResolvedIsolatedHome(home, isolation))
     ])
     let serveProcess = app
     // Why: a failed relaunch leaves only the already-closed app, which dispose must not close again
     // (that throw would replace the launch error).
     let serveProcessOpen = true
+    const socketDirectory = agentBrowserSocketDir
     return {
       get app() {
         return serveProcess
@@ -170,7 +183,7 @@ export async function launchHeadlessPairedRuntimeHost(
       offer,
       userDataDir,
       env: isolation.env,
-      electronArgs: options.executablePath ? [] : getOrcaElectronLaunchArgs(mainPath, false),
+      electronArgs,
       restartServeProcess: async (restartOptions = {}) => {
         if (options.pinnedServePort !== true) {
           throw new Error(
@@ -198,10 +211,10 @@ export async function launchHeadlessPairedRuntimeHost(
           () => cleanupE2EDaemons(userDataDir),
           () => preserveProfileLogs(userDataDir),
           () => rmSync(userDataDir, PROFILE_REMOVAL),
-          ...(agentBrowserSocketDir
+          ...(socketDirectory
             ? [
                 () =>
-                  rmSync(agentBrowserSocketDir, {
+                  rmSync(socketDirectory, {
                     recursive: true,
                     force: true
                   })
@@ -211,16 +224,18 @@ export async function launchHeadlessPairedRuntimeHost(
       }
     }
   } catch (error) {
+    const failedApp = app
+    const socketDirectory = agentBrowserSocketDir
     try {
       await cleanupHeadlessHostResources([
-        ...(app
-          ? [() => closeElectronAppForE2E(app, { cleanupDaemonsForUserDataDir: userDataDir })]
+        ...(failedApp
+          ? [() => closeElectronAppForE2E(failedApp, { cleanupDaemonsForUserDataDir: userDataDir })]
           : []),
         () => cleanupE2EDaemons(userDataDir),
         () => preserveProfileLogs(userDataDir),
         () => rmSync(userDataDir, PROFILE_REMOVAL),
-        ...(agentBrowserSocketDir
-          ? [() => rmSync(agentBrowserSocketDir, { recursive: true, force: true })]
+        ...(socketDirectory
+          ? [() => rmSync(socketDirectory, { recursive: true, force: true })]
           : [])
       ])
     } catch (cleanupError) {

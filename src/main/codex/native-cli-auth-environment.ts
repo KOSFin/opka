@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { parse } from 'smol-toml'
 import { z } from 'zod'
 import { isDefinitiveAbsence } from '../../shared/definitive-filesystem-absence'
+import { isQualifiedNativeCodexVersion } from '../../shared/native-codex-qualified-version'
 
 const ProviderConfig = z.object({ model_provider: z.string().optional() }).passthrough()
 const Config = ProviderConfig.extend({
@@ -20,19 +21,18 @@ export async function readNativeCodexModelProvider(
 ): Promise<string> {
   let contents = ''
   try {
-    contents =
-      nativeVersion === '0.166.0'
-        ? ((await readNativeHomeInput(join(home, 'config.toml')))?.toString('utf8') ?? '')
-        : await readFile(join(home, 'config.toml'), 'utf8')
+    contents = isQualifiedNativeCodexVersion(nativeVersion)
+      ? ((await readNativeHomeInput(join(home, 'config.toml')))?.toString('utf8') ?? '')
+      : await readFile(join(home, 'config.toml'), 'utf8')
   } catch (error) {
     if (!isDefinitiveAbsence(error)) {
       throw error
     }
   }
   const config = Config.parse(parse(contents))
-  if (nativeVersion === '0.166.0') {
+  if (isQualifiedNativeCodexVersion(nativeVersion)) {
     if (config.profile || (profile && config.profiles?.[profile])) {
-      throw new Error('Native Codex 0.166 requires separate named profile configuration files.')
+      throw new Error('Qualified native Codex requires separate named profile configuration files.')
     }
     if (profile && !/^[A-Za-z0-9_-]{1,128}$/.test(profile)) {
       throw new Error('The native Codex profile name is unavailable.')

@@ -20,6 +20,8 @@ import {
   HeadlessPairedRuntimeStartupDiagnosticBuffer
 } from '../../tests/e2e/helpers/headless-paired-runtime-serve-readiness.ts'
 import { currentTarget } from './server-build-target.mjs'
+import { prepareAndroidTaskRecoveryFixture } from './opka-android-task-recovery-fixture.mjs'
+import { verifyProjectAgentsPersistence } from './opka-project-agents-fixture.mjs'
 
 if (process.platform !== 'linux' || process.env.CI !== 'true') {
   throw new Error('This fixture runs only on an isolated Linux CI runner')
@@ -53,57 +55,104 @@ const childEnv = {
   ORCA_BACKGROUND_LAUNCH: '1',
   ORCA_USER_DATA: profile
 }
-const child = spawnProcess({
-  program: join(
-    serverRoot,
-    ...orcadNodeRuntimeRelativePath(
-      currentTarget(),
-      NODE_RUNTIME_ASSETS[currentTarget()].executableSha256
-    )
-  ),
-  args: [
-    join(serverRoot, ORCAD_SERVER_ENTRY_FILENAME),
-    '--port',
-    '0',
-    '--json',
-    '--bind',
-    '127.0.0.1',
-    '--pairing-address',
-    '10.0.2.2',
-    '--mobile-pairing'
-  ],
-  cwd: root,
-  env: childEnv,
-  stdio: ['ignore', 'pipe', 'pipe'],
-  detached: true
-})
 const stderr = new HeadlessPairedRuntimeStartupDiagnosticBuffer()
-child.stderr.on('data', (chunk) => stderr.append(chunk))
+function launchHost() {
+  const child = spawnProcess({
+    program: join(
+      serverRoot,
+      ...orcadNodeRuntimeRelativePath(
+        currentTarget(),
+        NODE_RUNTIME_ASSETS[currentTarget()].executableSha256
+      )
+    ),
+    args: [
+      join(serverRoot, ORCAD_SERVER_ENTRY_FILENAME),
+      '--port',
+      '0',
+      '--json',
+      '--bind',
+      '127.0.0.1',
+      '--pairing-address',
+      '10.0.2.2',
+      '--mobile-pairing'
+    ],
+    cwd: root,
+    env: childEnv,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true
+  })
+  child.stderr.on('data', (chunk) => stderr.append(chunk))
+  return child
+}
+let child = launchHost()
 let ownedReadyFile = false
 let closing = false
+let recoveryTerminal = null
 const watchdog = setTimeout(() => void close(1), 15 * 60_000)
+async function closeRecoveryTerminal() {
+  if (!recoveryTerminal) {
+    return
+  }
+  const handle = recoveryTerminal
+  const reply = await new RuntimeClient(profile, 15_000, null, null).call('terminal.close', {
+    terminal: handle
+  })
+  if (!reply.ok) {
+    throw new Error('Synthetic terminal close was refused')
+  }
+  z.object({
+    close: z.object({
+      handle: z.literal(handle),
+      ptyKilled: z.literal(true),
+      ptyStopVerdict: z.never().optional()
+    })
+  }).parse(reply.result)
+  recoveryTerminal = null
+}
 async function close(code) {
   if (closing) {
     return
   }
   closing = true
   clearTimeout(watchdog)
+  if (recoveryTerminal) {
+    try {
+      await closeRecoveryTerminal()
+    } catch {
+      process.stderr.write('Could not confirm cleanup of the synthetic recovery terminal.\n')
+      code = 1
+    }
+  }
   child.kill('SIGTERM')
-  if (child.exitCode === null) {
+  if (child.exitCode === null && child.signalCode === null) {
     await Promise.race([
       new Promise((done) => child.once('exit', done)),
       new Promise((done) => setTimeout(done, 10_000))
     ])
   }
-  if (child.exitCode === null) {
+  if (child.exitCode === null && child.signalCode === null) {
+    code = 1
     try {
       process.kill(-child.pid, 'SIGKILL')
     } catch {}
+    await Promise.race([
+      new Promise((done) => child.once('exit', done)),
+      new Promise((done) => setTimeout(done, 10_000))
+    ])
+  }
+  if (child.exitCode !== 0 || child.signalCode !== null) {
+    code = 1
   }
   if (ownedReadyFile) {
     rmSync(readyFile, { force: true })
   }
-  rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+  if ((child.exitCode !== null || child.signalCode !== null) && recoveryTerminal === null) {
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+  } else {
+    process.stderr.write(
+      'Isolated host or terminal exit is unconfirmed; private scratch retained.\n'
+    )
+  }
   process.exitCode = code
 }
 process.once('SIGTERM', () => void close(0))
@@ -229,6 +278,25 @@ try {
       goal: 'Verify the synthetic UI without agents or network services.'
     })
   })
+  const operator = pairMobileClient({
+    pairingUrl: encodePairingOffer({ ...decoded, endpoint: loopback.toString() })
+  })
+  let recoveryTask
+  try {
+    recoveryTask = await prepareAndroidTaskRecoveryFixture({
+      call,
+      operator,
+      projectRoot,
+      profile,
+      worktree,
+      executionHostId: target.executionHostId,
+      onTerminal: (handle) => {
+        recoveryTerminal = handle
+      }
+    })
+  } finally {
+    operator.dispose()
+  }
   const catalog = z
     .object({ projects: z.array(z.object({ name: z.string(), selector: z.string() })) })
     .parse(await call('projectTask.catalog'))
@@ -254,7 +322,9 @@ try {
         transport: 'loopback through emulator10.0.2.2',
         projectName: project.name,
         repos: ['client', 'service'],
-        tasks: ['Native QA starter'],
+        tasks: ['Native QA starter', recoveryTask.title],
+        genuineTerminalTaskOwner: true,
+        delegatedApprovalProof: recoveryTask.delegatedApprovalProof,
         accountCredentialsSeeded: false,
         providerNetworkAccessNeeded: false
       },
@@ -264,7 +334,12 @@ try {
   )
   writeFileSync(
     readyFile,
-    JSON.stringify({ schema: 1, pairingUrl: offer.pairingUrl, projectName: project.name }),
+    JSON.stringify({
+      schema: 1,
+      pairingUrl: offer.pairingUrl,
+      projectName: project.name,
+      recoveryTask
+    }),
     { mode: 0o600, flag: 'wx' }
   )
   ownedReadyFile = true
@@ -272,6 +347,51 @@ try {
     'Synthetic real-host Android UI fixture ready; private pairing file created.\n'
   )
   if (process.argv.includes('--check')) {
+    const proofOperator = pairMobileClient({
+      pairingUrl: encodePairingOffer({ ...decoded, endpoint: loopback.toString() })
+    })
+    try {
+      const proof = await verifyProjectAgentsPersistence({
+        call,
+        operator: proofOperator,
+        projectRoot,
+        profile,
+        worktree,
+        executionHostId: target.executionHostId,
+        projectGroupId: groupResult.group.id,
+        recoveryTask,
+        onTerminal: (handle) => {
+          recoveryTerminal = handle
+        },
+        closeTerminal: closeRecoveryTerminal,
+        restartHost: async () => {
+          child.kill('SIGTERM')
+          if (child.exitCode === null) {
+            await Promise.race([
+              new Promise((done) => child.once('exit', done)),
+              new Promise((done) => setTimeout(done, 10_000))
+            ])
+          }
+          if (child.exitCode === null || child.exitCode !== 0) {
+            throw new Error('Clean isolated host exit was not confirmed; no replacement started')
+          }
+          child = launchHost()
+          const restarted = decodePairingOffer((await waitForOffer()).pairingUrl)
+          const endpoint = new URL(restarted.endpoint)
+          endpoint.hostname = '127.0.0.1'
+          return pairMobileClient({
+            pairingUrl: encodePairingOffer({ ...restarted, endpoint: endpoint.toString() })
+          })
+        }
+      })
+      const summary = JSON.parse(readFileSync(summaryFile, 'utf8'))
+      writeFileSync(
+        summaryFile,
+        JSON.stringify({ ...summary, projectAgentsPersistence: proof }, null, 2)
+      )
+    } finally {
+      proofOperator.dispose()
+    }
     await close(0)
   }
 } catch (error) {

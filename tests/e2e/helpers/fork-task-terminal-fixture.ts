@@ -3,13 +3,14 @@ const {spawnSync} = require('node:child_process')
 const {writeFileSync, realpathSync, existsSync} = require('node:fs')
 const assert = require('node:assert/strict')
 const cli = process.env.ORCA_CLI_COMMAND
-const [expectedCli, expectedProfile, mode, title = 'Packaged task smoke'] = process.argv.slice(2)
+const [expectedCli, expectedProfile, mode, title = 'Packaged task smoke', secondTitle] = process.argv.slice(2)
 ;(async () => {
 try {
   assert.equal(realpathSync(cli), realpathSync(expectedCli))
   assert.equal(realpathSync(process.env.ORCA_USER_DATA_PATH), realpathSync(expectedProfile))
+  const targetFlags = mode === 'delegated-denied-foreign' ? ['--worktree',secondTitle] : []
   const call = (...args) => {
-    const reply = spawnSync(cli, ['project-task', ...args, '--json'], {
+    const reply = spawnSync(cli, ['project-task', ...targetFlags, ...args, '--json'], {
       encoding:'utf8', timeout:15000, maxBuffer:1024*1024
     })
     if (reply.status !== 0) {
@@ -22,17 +23,57 @@ try {
   const task = call('board').tasks.find(task => task.title === title)
   assert.ok(task)
   const identity = ['--id', task.id, '--revision', task.revision]
+  if (mode === 'delegated-denied-foreign' || mode === 'delegated-denied-revoked') {
+    const {randomUUID} = require('node:crypto')
+    writeFileSync('delegated-request.json', JSON.stringify({id:task.id,revision:task.revision,requestId:randomUUID()}))
+    const refusal = mode === 'delegated-denied-foreign' ? /another project/ : /missing|revoked|Approve the current plan/
+    assert.throws(() => call('delegated','--action','approve-plan','--file','delegated-request.json'),refusal)
+    assert.throws(() => call('claim','--delegated',...identity),refusal)
+    writeFileSync('denied.json',JSON.stringify({denied:true,approveDenied:true,claimDenied:true}))
+    return
+  }
+  const delegated = mode === 'delegated-await-transfer'
+  if (delegated) {
+    const {randomUUID} = require('node:crypto')
+    const approve = (card, revision = card.revision) => {
+      writeFileSync('delegated-request.json', JSON.stringify({id:card.id, revision, requestId:randomUUID()}))
+      return call('delegated', '--action', 'approve-plan', '--file', 'delegated-request.json')
+    }
+    assert.throws(() => approve(task, '0'.repeat(64)), /revision|changed/i)
+    writeFileSync('delegated-request.json', JSON.stringify({id:task.id, revision:task.revision, requestId:randomUUID()}))
+    const unboundEnv = {...process.env}
+    for (const key of ['ORCA_TERMINAL_TASK_CALLER_FILE','ORCA_AGENT_SESSION_ID','ORCA_TERMINAL_HANDLE','ORCA_PANE_KEY']) delete unboundEnv[key]
+    const unbound = spawnSync(cli, ['project-task', 'delegated', '--action', 'approve-plan', '--file', 'delegated-request.json', '--json'], {
+      encoding:'utf8', timeout:15000, maxBuffer:1024*1024,
+      env:unboundEnv
+    })
+    assert.notEqual(unbound.status, 0)
+    assert.match(unbound.stdout + unbound.stderr, /injected identity/)
+    const second = call('board').tasks.find(card => card.title === secondTitle)
+    assert.ok(second)
+    for (const card of [task, second]) {
+      assert.equal(approve(card).receipt.operation, 'plan.delegated')
+    }
+    const secondIdentity = ['--id',second.id,'--revision',second.revision]
+    const secondAttempt = call('claim','--delegated',...secondIdentity).attempt.id
+    call('progress','--delegated',...secondIdentity,'--attempt',secondAttempt,'--checkpoint','Second new card claimed under one Until revoked grant','--release')
+  }
   if (mode === 'compete') {
     assert.throws(() => call('claim', ...identity), /belongs to another chat/)
     writeFileSync('competitor.json', JSON.stringify({denied:true}))
     return
   }
-  let attempt = call('claim', ...identity).attempt.id
-  assert.equal(call('claim', ...identity).attempt.id, attempt)
-  let args = [...identity, '--attempt', attempt]
-  let expectedAttempts = 1
+  const claimFlags = delegated ? ['--delegated'] : []
+  let attempt = call('claim', ...claimFlags, ...identity).attempt.id
+  assert.equal(call('claim', ...claimFlags, ...identity).attempt.id, attempt)
+  let args = [...claimFlags, ...identity, '--attempt', attempt]
+  let expectedAttempts = mode === 'continue-transfer' ? 2 : 1
   call('progress', ...args, '--checkpoint', 'Synthetic terminal fixture: next save report')
-  if (mode === 'release') {
+  if (mode === 'await-transfer' || delegated) {
+    writeFileSync('claimed.json', JSON.stringify({attempt, claimed:true, delegated, twoNewCards:delegated, staleDenied:delegated, unboundDenied:delegated}))
+    return
+  }
+  if (mode === 'release' || mode === 'continue-transfer') {
     const released = call('progress', ...args, '--checkpoint', 'Explicit handoff, no process stop', '--release')
     assert.equal(released.workflow.phase, 'ready')
     const previous = attempt
@@ -41,7 +82,7 @@ try {
     assert.notEqual(attempt, previous)
     assert.throws(() => call('progress', ...priorArgs, '--checkpoint', 'Stale attempt must not write'))
     args = [...identity, '--attempt', attempt]
-    expectedAttempts = 2
+    expectedAttempts += 1
   }
   if (mode === 'pause') {
     writeFileSync('claimed.json', JSON.stringify({attempt, claimed:true}))

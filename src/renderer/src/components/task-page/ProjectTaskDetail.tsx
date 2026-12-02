@@ -1,3 +1,4 @@
+import { ProjectTaskBlockers } from './ProjectTaskBlockers'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -196,9 +197,10 @@ export function ProjectTaskDetail({
               : 'Whole project · repositories are chosen during execution'}
           </p>
         </details>
-        {workflow.revisionChanged && (
-          <p role="status" className="text-sm text-muted-foreground">
-            The plan changed after approval. Previous approval does not authorize this revision.
+        {(workflow.revisionChanged || workflow.phase === 'draft') && (
+          <p role="status" className="break-all text-sm text-muted-foreground">
+            Current plan revision awaiting approval: {task.revision}.
+            {workflow.approvedRevision && ` Previous approval: ${workflow.approvedRevision}.`}
           </p>
         )}
         <div className="flex flex-wrap gap-2">
@@ -282,6 +284,7 @@ export function ProjectTaskDetail({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <ProjectTaskBlockers workflow={workflow} />
         {workflow.attempts[0]?.session?.blocker && (
           <p role="status" className="text-sm">
             Waiting: {workflow.attempts[0].session.blocker}

@@ -98,7 +98,7 @@ it('uses separate0.166 profile files and preserves explicit CLI catalog preceden
   })
   expect(cli.explicitCatalog).toEqual({ path: join(f.root, 'chosen.json'), origin: 'cli' })
 })
-it('retains native preference edits on repeats and refuses concurrent source edits', async () => {
+it('retains native preference edits on repeats and reconciles disjoint source edits', async () => {
   const f = await fixture()
   await writeFile(join(f.sourceHome, 'config.toml'), 'model="source"\n', { mode: 0o600 })
   await prepareCodexNativeHome(f.options)
@@ -112,10 +112,11 @@ it('retains native preference edits on repeats and refuses concurrent source edi
   expect(await readFile(path, 'utf8')).toBe(owned)
   expect((await lstat(join(f.homeDirectory, '.opka-native-home.json'))).ino).toBe(before.ino)
   await writeFile(join(f.sourceHome, 'config.toml'), 'model="new-source"\n')
-  await expect(prepareCodexNativeHome(f.options)).rejects.toMatchObject({
-    code: 'native_cli_config_conflict'
+  await prepareCodexNativeHome(f.options)
+  expect(parse(await readFile(path, 'utf8'))).toMatchObject({
+    model: 'new-source',
+    features: { user_choice: true }
   })
-  expect(await readFile(path, 'utf8')).toBe(owned)
 })
 it('copies a selected old rollout once without sharing inode or changing original history', async () => {
   const f = await fixture(),
@@ -265,9 +266,8 @@ it('applies explicit preference choices and proven trust without losing owned ed
   expect(repaired.projects).toEqual({ [project]: { trust_level: 'trusted' } })
   expect(await readdir(f.homeDirectory)).not.toContain('.opka-native-home-pending.json')
   await writeFile(join(f.sourceHome, 'config.toml'), changedSource.replace('source', 'later'))
-  await expect(prepareCodexNativeHome(f.options)).rejects.toMatchObject({
-    code: 'native_cli_config_conflict'
-  })
+  await prepareCodexNativeHome(f.options)
+  expect(parse(await readFile(ownedPath, 'utf8')).model).toBe('first')
 })
 
 it('refuses stale recovery and an owned untrusted project without writing either file', async () => {

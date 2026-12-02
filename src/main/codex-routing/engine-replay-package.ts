@@ -5,7 +5,7 @@ import { ensurePinnedEngineAsset, type EngineAssetCacheOptions } from './engine-
 import { ENGINE_ASSET_COMMIT, ENGINE_LICENSE_SHA256 } from './engine-asset-pin'
 import { resolveOrcadInstallRoot } from '../orcad/orcad-app-paths'
 
-const PATCH_SHA256 = '88b51a5c4604bd85c366c24ca6aa62c18dcfef1f1d3a76f6b596db38bc8626ab'
+const PATCH_SHA256 = 'cc67d65af2707a57fa71bd81b19c0b76cc1aced34a269906bc8011fe26e9ed49'
 const SOURCE_ARCHIVE_SHA256 = '45d766358b7e6c453031800af6f1ba6fa1a30bf06a9aca9de8e39141aeaf5b56'
 const GO_MOD_SHA256 = '0bde88cb0885b76451e1e000dab3ede1a2e8e37ef9800fe620d3394c1b1df941'
 const GO_SUM_SHA256 = 'b5ea69a0a029ffd5c0f23ba6893803514a2a4b8ddfb79c223ea2a58d978a654c'

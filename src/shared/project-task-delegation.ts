@@ -2,6 +2,14 @@ import { z } from 'zod'
 
 export const PROJECT_TASK_DELEGATION_CAPABILITY = 'project-task-delegation-v1'
 export const PROJECT_TASK_PROJECT_AGENTS_CAPABILITY = 'project-task-project-agents-v2'
+export const PROJECT_TASK_DELEGATED_CLI_METHODS: Readonly<Record<string, string>> = {
+  'approve-plan': 'projectTask.approveDelegated',
+  snapshot: 'projectTask.resultSnapshot',
+  'assign-review': 'projectTask.reviewAssign',
+  'submit-review': 'projectTask.reviewSubmit',
+  decide: 'projectTask.decideDelegated',
+  resume: 'projectTask.resumeDelegated'
+}
 export const TaskDelegationAction = z.enum([
   'approve-plan',
   'request-changes',

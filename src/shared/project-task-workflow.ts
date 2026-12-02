@@ -30,6 +30,8 @@ export type ProjectTaskAttempt = {
 }
 export type ProjectTaskWorkflow = {
   taskId: string
+  blockingAttemptId?: string | null
+  blockingTasks?: { taskId: string; revision: string | null }[]
   phase: ProjectTaskPhase
   archived: boolean
   approvedRevision: string | null

@@ -1,5 +1,12 @@
-import { useEffect, useState } from 'react'
-import { cachedProjectTaskBoard, readProjectTaskBoard } from './project-task-client'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useAppStore } from '@/store'
+import {
+  cachedProjectTaskBoard,
+  captureProjectTaskReadIdentity,
+  readProjectTaskBoard,
+  projectTaskBoardKey,
+  subscribeProjectTaskPairing
+} from './project-task-client'
 import {
   projectTaskError,
   type TaskProjectScope,
@@ -17,7 +24,24 @@ export function useTaskProjectOverview(
     views: TaskProjectView[]
     errors: string[]
   } | null>(null)
-  const key = JSON.stringify([projects, selected, limit])
+  const identities = useAppStore((state) =>
+    JSON.stringify(
+      projects.map((scope) => {
+        const target = scope.target
+        const environment =
+          target.kind === 'environment'
+            ? state.runtimeEnvironments.find((entry) => entry.id === target.environmentId)
+            : undefined
+        return environment
+          ? [environment.id, environment.pairingRevision ?? environment.createdAt]
+          : null
+      })
+    )
+  )
+  const pairingKeys = useSyncExternalStore(subscribeProjectTaskPairing, () =>
+    JSON.stringify(projects.map((scope) => projectTaskBoardKey(scope.target, scope.selector)))
+  )
+  const key = JSON.stringify([projects, identities, pairingKeys, selected, limit])
   const [loading, setLoading] = useState(false)
   const cached = projects
     .filter(
@@ -38,25 +62,28 @@ export function useTaskProjectOverview(
         (project) =>
           project.state === 'configured' && (selected === '*' || project.key === selected)
       )
-      const batchProjects = chosen.slice(0, limit)
-      for (const scope of batchProjects) {
-        const board = cachedProjectTaskBoard(scope.target, scope.selector)
+      const batchProjects = chosen.slice(0, limit).map((scope) => ({
+        scope,
+        identity: captureProjectTaskReadIdentity(scope.target)
+      }))
+      for (const { scope, identity } of batchProjects) {
+        const board = cachedProjectTaskBoard(scope.target, scope.selector, identity)
         if (board) {
           views.set(scope.key, { scope, board })
         }
       }
-      const read = async (scope: TaskProjectScope) => {
+      const read = async ({ scope, identity }: (typeof batchProjects)[number]) => {
         if (cancelled) {
           return
         }
         try {
           views.set(scope.key, {
             scope,
-            board: await readProjectTaskBoard(scope.target, scope.selector)
+            board: await readProjectTaskBoard(scope.target, scope.selector, identity)
           })
         } catch (error) {
           errors.push(`${scope.name} · ${scope.hostLabel}: ${projectTaskError(error)}`)
-          const board = cachedProjectTaskBoard(scope.target, scope.selector)
+          const board = cachedProjectTaskBoard(scope.target, scope.selector, identity)
           if (board) {
             views.set(scope.key, { scope, board })
           }

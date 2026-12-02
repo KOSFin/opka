@@ -1,4 +1,5 @@
 import { createElement } from 'react'
+import { Pressable } from 'react-native'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ProjectTaskPolicy } from './ProjectTaskPolicy'
@@ -59,11 +60,27 @@ it('discards a late policy reply after the host and project change', async () =>
       })
     )
   })
-  expect(JSON.stringify(tree?.toJSON())).toContain('generation 7')
+  expect(JSON.stringify(tree?.toJSON())).toContain('Manual approval required')
   await act(async () =>
     delayed.resolve({ id: 'rpc-1', ok: true, result: { generation: 2, grant: null } })
   )
-  expect(JSON.stringify(tree?.toJSON())).toContain('generation 7')
+  client.sendRequest.mockResolvedValueOnce({
+    id: 'proposal',
+    ok: true,
+    result: {
+      id: '11111111-1111-4111-8111-111111111111',
+      digest: 'a'.repeat(64),
+      grant: null,
+      expectedGeneration: 7
+    }
+  })
+  const allow = tree?.root.findAllByType(Pressable)[0]
+  expect(allow).toBeDefined()
+  await act(async () => allow?.props.onPress())
+  expect(client.sendRequest).toHaveBeenLastCalledWith(
+    'projectTask.policy.propose',
+    expect.objectContaining({ worktree: 'folder:other', expectedGeneration: 7 })
+  )
 })
 
 it('shows manual review when the host grant expires', async () => {
@@ -95,9 +112,44 @@ it('shows manual review when the host grant expires', async () => {
   await act(async () => {
     tree = create(createElement(ProjectTaskPolicy, props))
   })
-  expect(JSON.stringify(tree?.toJSON())).toContain('Delegated policy')
+  expect(JSON.stringify(tree?.toJSON())).toContain('Selected agent allowed')
   await act(async () => {
     vi.advanceTimersByTime(1_000)
   })
-  expect(JSON.stringify(tree?.toJSON())).toContain('Manual review required')
+  expect(JSON.stringify(tree?.toJSON())).toContain(
+    'Manual approval required · previous permission expired'
+  )
+})
+
+it('shows project-wide approval for new tasks with a single choice to turn it off', async () => {
+  client.sendRequest.mockResolvedValue({
+    id: 'rpc-project',
+    ok: true,
+    result: {
+      generation: 6,
+      grant: {
+        schema: 2,
+        scope: 'project-agents',
+        binding: {
+          installationId: 'installation',
+          machineBinding: 'machine',
+          projectId: 'project',
+          root: '/synthetic',
+          configRevision: 'a'.repeat(64)
+        },
+        actions: ['approve-plan', 'request-changes', 'send-to-integration', 'accept-result'],
+        expiresAt: null,
+        generation: 6
+      }
+    }
+  })
+  await act(async () => {
+    tree = create(createElement(ProjectTaskPolicy, props))
+  })
+  const rendered = JSON.stringify(tree?.toJSON())
+  expect(rendered).toContain('Project agents allowed')
+  expect(rendered).toContain('new tasks')
+  expect(rendered).toContain('Switch to manual approval…')
+  expect(rendered).not.toContain('generation')
+  expect(rendered).not.toContain('Allow project agents…')
 })

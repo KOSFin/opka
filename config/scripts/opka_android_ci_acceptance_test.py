@@ -15,6 +15,26 @@ spec.loader.exec_module(acceptance)
 
 
 class IndependentStages(unittest.TestCase):
+    def test_ui_rejects_an_uncertified_host_shutdown(self):
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                os.chdir(directory)
+                Path('out/android-ui-fixture').mkdir(parents=True)
+                Path('out/android-ui-fixture/fixture.mjs').write_text('')
+                Path('candidate.apk').write_bytes(b'synthetic')
+                host = Mock(returncode=1)
+                host.poll.return_value = 1
+                def start(arguments, **kwargs):
+                    Path(arguments[arguments.index('--ready-file') + 1]).write_text('{}')
+                    return host
+                with patch.object(acceptance.subprocess, 'Popen', side_effect=start), patch.object(acceptance, 'run'):
+                    with self.assertRaisesRegex(RuntimeError, 'confirm clean shutdown'):
+                        acceptance.run_ui('emulator-5554', 'candidate.apk', Path('evidence'))
+                self.assertFalse(Path('evidence/client-identity.json').exists())
+            finally:
+                os.chdir(previous)
+
     def test_reset_verifies_absence_instead_of_trusting_failed_uninstall(self):
         for code, output, error, rejected in [
                 (0, 'package:/data/app/old/base.apk', '', True),
@@ -131,11 +151,12 @@ class IndependentStages(unittest.TestCase):
                      patch.object(acceptance, 'reset_phase', side_effect=lambda serial: calls.append('reset')), \
                      patch.object(acceptance, 'clear_proxy', side_effect=lambda serial: calls.append('proxy-clear')), \
                      patch.object(acceptance, 'run', side_effect=stage), \
-                     patch.object(acceptance, 'run_ui', side_effect=lambda *args: calls.append('ui')):
+                     patch.object(acceptance, 'run_ui', side_effect=lambda *args, **kwargs: calls.append(('ui', args[1], kwargs))):
                     self.assertEqual(acceptance.main(), 1)
-                self.assertEqual(calls.count('reset'), 4)
-                self.assertEqual(calls.count('proxy-clear'), 4)
-                self.assertIn('ui', calls)
+                self.assertEqual(calls.count('reset'), 5)
+                self.assertEqual(calls.count('proxy-clear'), 5)
+                self.assertIn(('ui', 'out/android-idle-baseline/opka-android.apk', {'apk_role': 'published-baseline'}), calls)
+                self.assertIn(('ui', 'out/android-update-fixtures/candidate.apk', {}), calls)
                 pipeline = json.loads(Path('out/android-native-ui/pipeline.json').read_text())
                 self.assertFalse(pipeline['allPassed'])
                 self.assertTrue(pipeline['realSyntheticHost'])

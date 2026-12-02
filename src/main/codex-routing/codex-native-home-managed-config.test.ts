@@ -63,16 +63,14 @@ it('records a managed trust mutation before publishing the owned baseline', asyn
   await prepareCodexNativeHome({ ...f.options, prepareManagedConfig: f.prepareManagedConfig })
   expect(parse(await readFile(f.owned, 'utf8')).model).toBe('after')
 })
-it('preserves a genuine owned user edit when the source also changes', async () => {
+it('preserves a genuine owned user edit while reconciling a source preference', async () => {
   const f = await fixture()
   await prepareCodexNativeHome({ ...f.options, prepareManagedConfig: f.prepareManagedConfig })
   await writeFile(f.owned, `${await readFile(f.owned, 'utf8')}\nuser_preference=true\n`)
   const before = await readFile(f.owned, 'utf8')
   await writeFile(f.source, 'model="after"\n')
-  await expect(
-    prepareCodexNativeHome({ ...f.options, prepareManagedConfig: f.prepareManagedConfig })
-  ).rejects.toThrow('changed in both the source and Orca HOME')
-  expect(await readFile(f.owned, 'utf8')).toBe(before)
+  await prepareCodexNativeHome(f.options)
+  expect(await readFile(f.owned, 'utf8')).toBe(before.replace('"before"', '"after"'))
 })
 it('does not bless a user change arriving while the managed installer awaits', async () => {
   const f = await fixture()
@@ -84,7 +82,7 @@ it('does not bless a user change arriving while the managed installer awaits', a
       return keys
     }
   })
-  await writeFile(f.source, 'model="after"\n')
+  await writeFile(f.source, 'model="after"\n[features]\nsource_change=true\n')
   await expect(prepareCodexNativeHome(f.options)).rejects.toThrow(
     'changed in both the source and Orca HOME'
   )
@@ -114,7 +112,7 @@ it('does not bless concurrent user comments outside the managed trust entry', as
       return keys
     }
   })
-  await writeFile(f.source, 'model="after"\n')
+  await writeFile(f.source, 'model="after"\n[features]\nsource_change=true\n')
   await expect(prepareCodexNativeHome(f.options)).rejects.toThrow(
     'changed in both the source and Orca HOME'
   )

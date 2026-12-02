@@ -3,16 +3,21 @@ import { readInjectedAgentSessionId } from '../../shared/agent-session-caller-en
 import { readOrchestrationCompatibilityEvidence } from '../../shared/orchestration-compatibility-evidence'
 import type { RuntimeOrchestrationEnvelope } from '../../shared/runtime-rpc-envelope'
 import { readInjectedTerminalTaskCaller } from '../../shared/terminal-task-caller-file'
+import { PROJECT_TASK_DELEGATED_CLI_METHODS } from '../../shared/project-task-delegation'
+
+const taskCallerMethods = new Set([
+  'projectTask.claim',
+  'projectTask.progress',
+  'projectTask.complete',
+  ...Object.values(PROJECT_TASK_DELEGATED_CLI_METHODS)
+])
 
 export function orchestrationCompatibilityForMethod(
   method: string,
   envelope: RuntimeOrchestrationEnvelope,
   requestId?: string
 ): RuntimeOrchestrationEnvelope {
-  if (
-    !method.startsWith('orchestration.') &&
-    !['projectTask.claim', 'projectTask.progress', 'projectTask.complete'].includes(method)
-  ) {
+  if (!method.startsWith('orchestration.') && !taskCallerMethods.has(method)) {
     return {}
   }
   return {

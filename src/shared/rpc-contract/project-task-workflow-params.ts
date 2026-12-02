@@ -21,6 +21,15 @@ export const ProjectTaskStop = ProjectTaskIdentity.extend({
   expectedExecutionHostId: z.string().min(1),
   dispatch: z.string().min(1).max(100)
 })
+export const ProjectTaskSessionInspect = ProjectTaskIdentity.extend({
+  expectedExecutionHostId: z.string().min(1),
+  attempt: z.string().uuid()
+})
+export const ProjectTaskSessionRelease = ProjectTaskAction.extend({
+  attempt: z.string().uuid(),
+  mode: z.enum(['exited', 'transfer']),
+  acknowledgeUnverifiable: z.boolean().optional()
+})
 export const ProjectTaskStart = ProjectTaskAction.extend({
   launch: WorkerLaunchParams,
   requestId: z.string().uuid().optional()

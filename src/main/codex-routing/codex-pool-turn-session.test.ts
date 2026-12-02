@@ -422,6 +422,7 @@ it('transfers an explicitly verified initial lease atomically and preserves it o
     }),
     initialAssignment: {
       ownerKey: old.assignmentOwnerKey,
+      accountId: 'a',
       assertCurrent: () => {
         if (!verified) {
           throw new Error('stale launch')

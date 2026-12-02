@@ -189,42 +189,58 @@ export function ProjectTaskPolicy(props: {
   if (!props.supported) {
     return <Text style={styles.meta}>Manual approval · this host does not support delegation.</Text>
   }
+  const grant = policy?.grant
+  const expiresAt = grant?.expiresAt ?? null
+  const expired = expiresAt !== null && expiresAt <= observedAt
+  const projectAgents = grant?.schema === 2
   return (
     <View style={styles.section} accessibilityLabel="Project task approval mode">
       <Text style={styles.heading}>Task approval</Text>
-      <Text style={styles.meta}>
-        {policy
-          ? `${policy.grant && (policy.grant.expiresAt === null || policy.grant.expiresAt > observedAt) ? (policy.grant.schema === 2 ? 'Agents allowed' : 'Delegated policy') : policy.grant ? 'Manual review required · grant expired' : 'Manual'} · generation ${policy.generation}`
-          : error
-            ? 'Host policy unavailable · refresh to retry'
-            : 'Checking host policy…'}
+      <Text style={styles.meta} accessibilityLiveRegion="polite">
+        {!policy
+          ? error
+            ? 'Approval status unavailable · refresh to retry'
+            : 'Checking approval mode…'
+          : projectAgents
+            ? 'Project agents allowed'
+            : expired
+              ? 'Manual approval required · previous permission expired'
+              : grant
+                ? 'Selected agent allowed'
+                : 'Manual approval required'}
       </Text>
-      {policy?.grant ? (
+      {projectAgents ? (
         <Text style={styles.meta}>
-          {policy.grant.schema === 2 ? 'Verified project agents' : policy.grant.actorAddress} ·{' '}
-          {policy.grant.expiresAt === null
-            ? 'until revoked'
-            : `expires ${new Date(policy.grant.expiresAt).toLocaleString()}`}
+          Verified agents can approve plans and make review decisions in this project, including for
+          new tasks. This stays on until you switch to manual approval.
+        </Text>
+      ) : grant?.schema === 1 && !expired ? (
+        <Text style={styles.meta}>
+          {grant.actorAddress} · expires {new Date(grant.expiresAt).toLocaleString()}
         </Text>
       ) : null}
       {policy && !proposal ? (
         <View style={styles.actions}>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy || !props.connected}
-            onPress={() => void begin(false)}
-            style={styles.button}
-          >
-            <Text style={styles.text}>Allow agents…</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy || !policy.grant || !props.connected}
-            onPress={() => void begin(true)}
-            style={styles.button}
-          >
-            <Text style={styles.text}>Manual approval…</Text>
-          </Pressable>
+          {!projectAgents ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || !props.connected}
+              onPress={() => void begin(false)}
+              style={styles.button}
+            >
+              <Text style={styles.text}>Allow project agents…</Text>
+            </Pressable>
+          ) : null}
+          {grant ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || !props.connected}
+              onPress={() => void begin(true)}
+              style={styles.button}
+            >
+              <Text style={styles.text}>Switch to manual approval…</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       {proposal ? (
@@ -240,30 +256,10 @@ export function ProjectTaskPolicy(props: {
             Root: {proposal.grant?.binding.root ?? policy?.grant?.binding.root}
           </Text>
           <Text style={styles.text}>
-            Source revision:{' '}
-            {proposal.grant?.binding.configRevision ?? policy?.grant?.binding.configRevision}
+            {proposal.grant
+              ? 'Verified agents can approve plans and make review decisions for new and existing tasks. This stays on until you switch to manual approval.'
+              : 'Agents will need manual approval for new decisions. Already reserved work may finish.'}
           </Text>
-          <Text style={styles.text}>Generation: {proposal.expectedGeneration + 1}</Text>
-          {proposal.grant ? (
-            <>
-              <Text style={styles.text}>
-                Agents: verified sessions and terminals on this project
-              </Text>
-              <Text style={styles.text}>
-                Actions: task plan, changes, integration, and result decisions
-              </Text>
-              <Text style={styles.text}>
-                Duration:{' '}
-                {proposal.grant.expiresAt === null
-                  ? 'Until revoked'
-                  : new Date(proposal.grant.expiresAt).toLocaleString()}
-              </Text>
-            </>
-          ) : (
-            <Text style={styles.text}>
-              New delegated admission and acceptance will stop; reserved owners may finish.
-            </Text>
-          )}
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
@@ -295,12 +291,8 @@ export function ProjectTaskPolicy(props: {
         onPress={() => void read()}
         style={styles.button}
       >
-        <Text style={styles.text}>Refresh policy</Text>
+        <Text style={styles.text}>Refresh approval status</Text>
       </Pressable>
-      <Text style={styles.meta}>
-        An authenticated interactive owner must confirm on this host. A proposal does not approve a
-        card or accept a result.
-      </Text>
     </View>
   )
 }
