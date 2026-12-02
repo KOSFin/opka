@@ -6,9 +6,9 @@ The source proof uses pinned Go 1.26.10 with `GOTOOLCHAIN=local`, `CGO_ENABLED=0
 
 This is **source only**. The application selects the protected replay artifact only when the exact target package is present and verified; its normal upstream asset pin remains separate. No protected binary was installed, and the installed 16 MiB recovery is unchanged. Other platform artifacts, broader resource and compatibility checks, and independent review remain open; Windows private spool ownership is currently refused.
 
-## Parallel transport candidate
+## Previously qualified parallel transport candidate
 
-Current patch SHA256: `88b51a5c4604bd85c366c24ca6aa62c18dcfef1f1d3a76f6b596db38bc8626ab`.
+Historical patch SHA256: `88b51a5c4604bd85c366c24ca6aa62c18dcfef1f1d3a76f6b596db38bc8626ab`.
 Native private replay admits requests by available filesystem storage with a 2 GiB host reserve. It has no eight-request, four-large-body, or opaque-image-count ceiling. A zero constructor capacity selects physical storage admission; finite capacities remain available for isolated fixtures. Request bodies use private, unlinked seekable files and bounded streaming buffers. Node and Go each retain one temporary copy; this is not a zero-copy transport. Ephemeral files do not require fsync; persistent native conversation history remains separate.
 
 Pinned source verification covers all 28 patched file digests. Seven addressed Go tests passed, including 100 private bodies and 5000 generated image strings (about 327 MiB). Two independent Linux x64 build roots produced the same binary SHA256 `c1d99badcaeaa40dc7f7b304053ffd4586289710fc81b31743d171b2fcb2a077`, archive `d99c92e20ca5b4f529eb8493391ea1b6caad9feaeba8a34718ed8410d68e843c`, and recipe `46a7e5b26b2dde84bb6960efc2f870ec1f95439baef6469c18404f4ca65db00c`.
@@ -16,3 +16,16 @@ Pinned source verification covers all 28 patched file digests. Seven addressed G
 The production Node front and that exact protected engine passed six cycles of 100 concurrent streams, followed by an account change with exact input history and image checksums. Engine RSS settled at approximately 157–163 MiB; private spool descriptors returned to zero after every cycle. A separate generated 256 MiB body passed checksum-preserving replay and file cleanup. These tests use loopback synthetic providers, not 100 paid model requests. They do not guarantee provider quota or unlimited hardware capacity.
 
 This candidate is not installed or published. Native CLI resume/model/vision qualification, cross-platform producer checks, and exact-head PR gates remain distinct from the synthetic transport evidence. Windows private spool ownership remains refused pending verified ACL support.
+
+## Restored encrypted history correction
+
+Current patch SHA256: `cc67d65af2707a57fa71bd81b19c0b76cc1aced34a269906bc8011fe26e9ed49`.
+The generic shadow replaces strings above 64 KiB with markers. The ordinary reasoning sanitizer then inspected a marker as ciphertext and removed it, causing the reconstruction guard to return 422 before provider admission. The unchanged historical binary reproduced that refusal with zero loopback provider requests.
+
+Only seekable Codex stream and compact preparation acquire a request-local map of exact host-created reasoning markers. Their original spans must pass the existing native GPT transport-shape rules through a bounded streaming checker: prefix, alphabet, padding, 32 MiB limit, decoded size and AES block length. The sanitizer accepts that proof only in its existing GPT/native-alias branch. It still normalizes other reasoning fields. Foreign providers, invalid envelopes and unproven markers do not receive the exception; generic missing/changed/duplicate marker guards, raw provider EOF, terminal proof, replay and cancellation remain unchanged. Large prefixed, escaped or router-suffixed signatures retain their prior fail-closed behavior.
+
+All 31 patched file digests are pinned. The two-root Linux x64 build produced binary `7622fd2fb048e3e77f83d316fcba6f35ac10259606997bbe985419e3e4a00908`, archive `1c176f897838903b6cc38971c18c16d5484d0ac332704fb5ceac99ec93607948`, recipe `97d24ca02425e9f974d72379771682b9ea79a781c6b996db3f0a3ca04de8dc96`. The recipe now exercises internal seekable executor tests as well as the existing SDK checks. Local source preparation and reproducible builds used the development admission helper with 2 GiB and no swap; builds reached memory.high but had no OOM or memory.max event.
+
+Old and new binaries each made one synthetic short continuation POST on the exact prefixed model route; selected synthetic account, canonical `gpt-6.2-sol`, provider request semantics and `response.completed` matched. The new binary passed plain/seekable parity for stream and compact with five large compactions, one large valid reasoning envelope, retained text, image and unrelated marker-shaped text. Small foreign ciphertext stripping and large foreign ciphertext refusal matched the old binary. The exact original 422 fixture is separately replayed against the new binary.
+
+These are loopback transport proofs. They transfer the unchanged short path of the earlier real GPT-6.2 acceptance; they do not represent another real model request or relabel its original source. The frozen pre-request rollout was hash-verified and contained no encrypted items. Runtime application behavior is unchanged apart from the exact packaged engine pin; enlarged ciphertext exports are synthetic fixture data. Exact-head PR and main qualification and the existing publication workflow remain required. No working runtime is installed by these checks.

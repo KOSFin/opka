@@ -45,7 +45,7 @@
 +		if req.SeekablePayload != nil && len(b) > 1<<20 {
 +			return resp, statusErr{code: http.StatusBadGateway, msg: "seekable upstream error exceeds its diagnostic budget"}
 +		}
-@@ -235,0 +246,11 @@
+@@ -235,0 +246,15 @@
 +	ctx = cliproxyexecutor.BeginSeekableProviderAttempt(ctx)
 +	var seekableShadow cliproxyexecutor.SeekableJSONShadow
 +	if req.SeekablePayload != nil || opts.OriginalSeekableRequest != nil {
@@ -53,17 +53,21 @@
 +		if err != nil {
 +			return resp, err
 +		}
++		ctx, err = withSeekableCodexSignatures(ctx, req.SeekablePayload, seekableShadow)
++		if err != nil {
++			return resp, err
++		}
 +		if opts.SeekableBudget == nil {
 +			return resp, statusErr{code: http.StatusUnprocessableEntity, msg: "seekable compact response budget is missing"}
 +		}
 +	}
-@@ -293,0 +315,5 @@
+@@ -293,0 +319,5 @@
 +	if req.SeekablePayload != nil {
 +		if err = attachSeekableCodexBody(ctx, req.SeekablePayload, seekableShadow, upstreamBody, httpReq); err != nil {
 +			return resp, err
 +		}
 +	}
-@@ -302,0 +329,7 @@
+@@ -302,0 +333,7 @@
 +	var cancelCompactRequest context.CancelFunc
 +	if req.SeekablePayload != nil {
 +		requestCtx, cancel := context.WithCancel(httpReq.Context())
@@ -71,7 +75,7 @@
 +		cancelCompactRequest = cancel
 +		defer cancel()
 +	}
-@@ -322 +355,9 @@
+@@ -322 +359,9 @@
 -	httpResp, err := doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil)
 +	var rawCompactProviderBody io.ReadCloser
 +	var httpResp *http.Response
@@ -82,7 +86,7 @@
 +	} else {
 +		httpResp, err = doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil)
 +	}
-@@ -334 +375,17 @@
+@@ -334 +379,17 @@
 -		b, _ := io.ReadAll(httpResp.Body)
 +		bodyReader := io.Reader(httpResp.Body)
 +		if req.SeekablePayload != nil {
@@ -101,7 +105,7 @@
 +			}
 +			cliproxyexecutor.MarkSeekableProviderTerminalProof(ctx)
 +		}
-@@ -338,0 +396,33 @@
+@@ -338,0 +400,33 @@
 +	}
 +	if req.SeekablePayload != nil {
 +		upstream, ingestErr := opts.SeekableBudget.IngestSeekableResponse(ctx, httpResp.Body)
@@ -379,6 +383,257 @@
 +	return complete, nil
 +}
 --- /dev/null
++++ b/internal/runtime/executor/codex_executor_seekable_signatures.go
+@@ -0,0 +1,102 @@
++package executor
++
++import (
++	"context"
++	"fmt"
++
++	"github.com/MoeForge/moego/ojson"
++	"github.com/router-for-me/CLIProxyAPI/v8/internal/signature"
++	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
++)
++
++type seekableCodexSignaturesKey struct{}
++
++// Only host-created markers whose original native envelope passed validation are trusted.
++func withSeekableCodexSignatures(ctx context.Context, body cliproxyexecutor.SeekableBody, shadow cliproxyexecutor.SeekableJSONShadow) (context.Context, error) {
++	verified := make(map[string]bool)
++	markers := make(map[string]cliproxyexecutor.SeekableJSONMarker, len(shadow.Markers))
++	for _, marker := range shadow.Markers {
++		markers[string(marker.Literal)] = marker
++	}
++	for _, item := range ojson.GetBytesNoCopy(shadow.JSON, "input").Array() {
++		if item.Get("type").String() != "reasoning" {
++			continue
++		}
++		value := item.Get("encrypted_content")
++		marker, ok := markers[value.Raw]
++		if !ok || value.Type != ojson.String {
++			continue
++		}
++		validator := nativeSeekableGPTSignature{span: marker.End - marker.Start}
++		if _, err := body.CopySpan(ctx, &validator, marker.Start, marker.End); err != nil {
++			return ctx, err
++		}
++		if validator.valid() {
++			verified[value.String()] = true
++		}
++	}
++	return context.WithValue(ctx, seekableCodexSignaturesKey{}, verified), nil
++}
++
++func isVerifiedSeekableCodexSignature(ctx context.Context, value string, target signature.SignatureProvider) bool {
++	if ctx == nil || target != signature.SignatureProviderGPT && target != signature.SignatureProviderUnknown {
++		return false
++	}
++	verified, _ := ctx.Value(seekableCodexSignaturesKey{}).(map[string]bool)
++	return verified[value]
++}
++
++// Match native InspectGPTReasoningSignature without retaining or decoding the ciphertext.
++// Prefixed and router-suffixed envelopes still use the ordinary sanitizer and fail closed.
++type nativeSeekableGPTSignature struct {
++	span, offset              int64
++	length, alphabet, padding int
++	prefix                    [5]byte
++	invalid                   bool
++}
++
++func (v *nativeSeekableGPTSignature) Write(chunk []byte) (int, error) {
++	for _, value := range chunk {
++		index := v.offset
++		v.offset++
++		if index == 0 || index == v.span-1 {
++			if value != '"' {
++				v.invalid = true
++			}
++			continue
++		}
++		if index >= v.span-1 {
++			return 0, fmt.Errorf("seekable signature exceeded its source span")
++		}
++		if v.length < len(v.prefix) {
++			v.prefix[v.length] = value
++		}
++		v.length++
++		if v.length > signature.MaxGPTReasoningSignatureLen {
++			v.invalid = true
++		}
++		if value == '=' {
++			v.padding++
++			if v.padding > 2 {
++				v.invalid = true
++			}
++		} else {
++			if v.padding != 0 || !(value >= 'A' && value <= 'Z' || value >= 'a' && value <= 'z' || value >= '0' && value <= '9' || value == '-' || value == '_') {
++				v.invalid = true
++			}
++			v.alphabet++
++		}
++	}
++	return len(chunk), nil
++}
++
++func (v *nativeSeekableGPTSignature) valid() bool {
++	if v.invalid || v.offset != v.span || v.span < 2 || string(v.prefix[:]) != "gAAAA" || v.alphabet%4 == 1 {
++		return false
++	}
++	if v.padding != 0 && (v.length%4 != 0 || v.padding != (4-v.alphabet%4)%4) {
++		return false
++	}
++	decoded := v.alphabet * 6 / 8
++	return decoded >= 73 && (decoded-57)%16 == 0
++}
+--- /dev/null
++++ b/internal/runtime/executor/codex_executor_seekable_signatures_test.go
+@@ -0,0 +1,143 @@
++package executor
++
++import (
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/base64"
++	"encoding/hex"
++	"io"
++	"strings"
++	"testing"
++
++	"github.com/MoeForge/moego/ojson"
++	"github.com/router-for-me/CLIProxyAPI/v8/internal/signature"
++	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
++)
++
++func syntheticLargeNativeSignature(blocks int, padded bool) string {
++	raw := make([]byte, 57+16*blocks)
++	raw[0] = 0x80
++	if padded {
++		return base64.URLEncoding.EncodeToString(raw)
++	}
++	return base64.RawURLEncoding.EncodeToString(raw)
++}
++
++func TestSeekableNativeSignatureShapeMatchesOriginalValidator(t *testing.T) {
++	good := syntheticLargeNativeSignature(8192, false)
++	cases := []string{good, syntheticLargeNativeSignature(8192, true), syntheticLargeNativeSignature(1, false), syntheticLargeNativeSignature(0, false), "gAAAA", " " + good, good + " ", good + "=", good + "===", good[:32] + "=" + good[33:], good[:32] + "/" + good[33:], good[:32] + "\n" + good[33:], "h" + good[1:], good[:len(good)-1]}
++	for _, value := range cases {
++		raw := []byte(`"` + value + `"`)
++		validator := nativeSeekableGPTSignature{span: int64(len(raw))}
++		for offset := 0; offset < len(raw); offset += 37 {
++			end := min(offset+37, len(raw))
++			if _, err := validator.Write(raw[offset:end]); err != nil {
++				t.Fatal(err)
++			}
++		}
++		_, err := signature.InspectGPTReasoningSignature(value)
++		if validator.valid() != (err == nil && value == strings.TrimSpace(value)) {
++			t.Fatalf("shape parity differs for %d bytes: %v", len(value), err)
++		}
++	}
++	// A shape-valid value just over the existing limit is streamed, never allocated whole.
++	blocks := (signature.MaxGPTReasoningSignatureLen*3/4-57)/16 + 1
++	length := base64.RawURLEncoding.EncodedLen(57 + 16*blocks)
++	v := nativeSeekableGPTSignature{span: int64(length + 2)}
++	_, _ = v.Write([]byte(`"gAAAA`))
++	chunk := []byte(strings.Repeat("A", 32768))
++	for left := length - 5; left > 0; {
++		count := min(left, len(chunk))
++		_, _ = v.Write(chunk[:count])
++		left -= count
++	}
++	_, _ = v.Write([]byte(`"`))
++	if v.valid() {
++		t.Fatal("over-limit native signature accepted")
++	}
++	v = nativeSeekableGPTSignature{span: 100}
++	_, _ = v.Write([]byte(`"gAAAA`))
++	if v.valid() {
++		t.Fatal("incomplete source span accepted")
++	}
++
++}
++
++func TestSeekableRestoredReasoningRetainsOriginalSignature(t *testing.T) {
++	encrypted := syntheticLargeNativeSignature(8192, false)
++	input := `[{"type":"compaction","encrypted_content":"` + encrypted + `"},{"type":"reasoning","id":"rs_original","summary":[],"encrypted_content":"` + encrypted + `"},{"role":"assistant","content":[{"type":"output_text","text":"` + strings.Repeat("history", 12000) + `"}]},{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,` + strings.Repeat("A", 100000) + `"}]}]`
++	payload := []byte(`{"model":"gpt-6.2-sol","input":` + input + `,"instructions":"` + strings.Repeat("instruction ", 7000) + `","store":false}`)
++	budget, err := cliproxyexecutor.NewSeekableBodyBudget(256 << 20)
++	if err != nil {
++		t.Fatal(err)
++	}
++	digest := sha256.Sum256(payload)
++	body, err := budget.IngestSeekableBody(context.Background(), bytes.NewReader(payload), hex.EncodeToString(digest[:]))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer body.Close()
++	shadow, err := cliproxyexecutor.BuildSeekableJSONShadow(context.Background(), body)
++	if err != nil {
++		t.Fatal(err)
++	}
++	ctx, err := withSeekableCodexSignatures(context.Background(), body, shadow)
++	if err != nil {
++		t.Fatal(err)
++	}
++	plain := ojson.NewDoc(payload)
++	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(context.Background(), "test", plain, false, "gpt-6.2-sol", "https://chatgpt.com/backend-api/codex")
++	translated := ojson.NewDoc(shadow.JSON)
++	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "test", translated, false, "gpt-6.2-sol", "https://chatgpt.com/backend-api/codex")
++	var output bytes.Buffer
++	if _, err := cliproxyexecutor.WriteReconstitutedJSON(ctx, body, shadow, translated.Bytes(), &output); err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Equal(plain.Bytes(), output.Bytes()) {
++		t.Fatal("plain/seekable signature or image/history parity differs")
++	}
++	if ojson.GetBytesNoCopy(output.Bytes(), "input").Raw != input {
++		t.Fatal("original history changed")
++	}
++	// Context or marker-shaped client text alone never grants trust.
++	marker := ojson.GetBytesNoCopy(shadow.JSON, "input.1.encrypted_content").String()
++	if isVerifiedSeekableCodexSignature(context.Background(), marker, signature.SignatureProviderGPT) || isVerifiedSeekableCodexSignature(ctx, marker+"x", signature.SignatureProviderGPT) || isVerifiedSeekableCodexSignature(ctx, marker, signature.SignatureProviderClaude) {
++		t.Fatal("foreign or forged marker trusted")
++	}
++	if !isVerifiedSeekableCodexSignature(ctx, marker, signature.SignatureProviderUnknown) {
++		t.Fatal("native alias lost the existing GPT signature rule")
++	}
++	withoutProof := ojson.NewDoc(shadow.JSON)
++	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(context.Background(), "test", withoutProof, false, "gpt-6.2-sol", "")
++	if _, err := cliproxyexecutor.WriteReconstitutedJSON(ctx, body, shadow, withoutProof.Bytes(), io.Discard); err == nil {
++		t.Fatal("missing opaque marker accepted")
++	}
++	duplicated := append([]byte(`{"copy":`), shadow.JSON...)
++	duplicated = append(duplicated, []byte(`,"duplicate":`+string(shadow.JSON)+`}`)...)
++	if _, err := cliproxyexecutor.WriteReconstitutedJSON(ctx, body, shadow, duplicated, io.Discard); err == nil {
++		t.Fatal("duplicate opaque marker accepted")
++	}
++	// Corrupt original signature still reaches the existing refusal, never the provider.
++	bad := bytes.Replace(payload, []byte(encrypted), []byte("z"+encrypted[1:]), 1)
++	bad = bytes.Replace(bad, []byte(encrypted), []byte("z"+encrypted[1:]), 1)
++	badDigest := sha256.Sum256(bad)
++	badBody, err := budget.IngestSeekableBody(ctx, bytes.NewReader(bad), hex.EncodeToString(badDigest[:]))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer badBody.Close()
++	badShadow, err := cliproxyexecutor.BuildSeekableJSONShadow(ctx, badBody)
++	if err != nil {
++		t.Fatal(err)
++	}
++	badCtx, err := withSeekableCodexSignatures(context.Background(), badBody, badShadow)
++	if err != nil {
++		t.Fatal(err)
++	}
++	badDoc := ojson.NewDoc(badShadow.JSON)
++	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(badCtx, "test", badDoc, false, "gpt-6.2-sol", "")
++	if _, err := cliproxyexecutor.WriteReconstitutedJSON(badCtx, badBody, badShadow, badDoc.Bytes(), io.Discard); err == nil {
++		t.Fatal("foreign encrypted content passed protected replay")
++	}
++}
+--- /dev/null
 +++ b/internal/runtime/executor/codex_executor_seekable_test.go
 @@ -0,0 +1,144 @@
 +package executor
@@ -527,7 +782,7 @@
 +}
 --- a/internal/runtime/executor/codex_executor_stream.go
 +++ b/internal/runtime/executor/codex_executor_stream.go
-@@ -22,0 +23,8 @@
+@@ -22,0 +23,12 @@
 +	ctx = cliproxyexecutor.BeginSeekableProviderAttempt(ctx)
 +	var seekableShadow cliproxyexecutor.SeekableJSONShadow
 +	if req.SeekablePayload != nil || opts.OriginalSeekableRequest != nil {
@@ -535,14 +790,18 @@
 +		if err != nil {
 +			return nil, err
 +		}
++		ctx, err = withSeekableCodexSignatures(ctx, req.SeekablePayload, seekableShadow)
++		if err != nil {
++			return nil, err
++		}
 +	}
-@@ -111,0 +120,5 @@
+@@ -111,0 +124,5 @@
 +	}
 +	if req.SeekablePayload != nil {
 +		if err = attachSeekableCodexBody(ctx, req.SeekablePayload, seekableShadow, upstreamBody, httpReq); err != nil {
 +			return nil, err
 +		}
-@@ -161 +174,9 @@
+@@ -161 +178,9 @@
 -		data, readErr := io.ReadAll(httpResp.Body)
 +		bodyReader := io.Reader(httpResp.Body)
 +		if req.SeekablePayload != nil {
@@ -553,13 +812,13 @@
 +			_ = httpResp.Body.Close()
 +			return nil, statusErr{code: http.StatusBadGateway, msg: "seekable upstream error exceeds its diagnostic budget"}
 +		}
-@@ -167,0 +189,3 @@
+@@ -167,0 +193,3 @@
 +		}
 +		if req.SeekablePayload != nil {
 +			cliproxyexecutor.MarkSeekableProviderTerminalProof(ctx)
-@@ -416,0 +441 @@
+@@ -416,0 +445 @@
 +		cliproxyexecutor.MarkSeekableProviderTerminalProof(ctx)
-@@ -519,0 +545 @@
+@@ -519,0 +549 @@
 +				cliproxyexecutor.MarkSeekableProviderTerminalProof(ctx)
 --- a/internal/runtime/executor/helps/response_decode.go
 +++ b/internal/runtime/executor/helps/response_decode.go
@@ -705,6 +964,12 @@
 +	}
 +}
 +
+--- a/internal/runtime/executor/openai_responses_signature.go
++++ b/internal/runtime/executor/openai_responses_signature.go
+@@ -373,0 +374,3 @@
++			if isVerifiedSeekableCodexSignature(ctx, rawSignature, targetProvider) {
++				break
++			}
 --- a/sdk/api/handlers/handlers.go
 +++ b/sdk/api/handlers/handlers.go
 @@ -601,0 +602,7 @@
@@ -1508,6 +1773,38 @@
 +	}
 +}
 --- /dev/null
++++ b/sdk/cliproxy/executor/seekable_disk_unix.go
+@@ -0,0 +1,21 @@
++//go:build linux || darwin
++
++package executor
++
++import (
++	"fmt"
++	"syscall"
++)
++
++func assertSeekableDiskFree(directory string, next int64) error {
++	var info syscall.Statfs_t
++	if err := syscall.Statfs(directory, &info); err != nil {
++		return fmt.Errorf("%w: cannot measure private spool storage", ErrSeekableDiskPressure)
++	}
++	const floor = uint64(2 << 30)
++	available := uint64(info.Bavail) * uint64(info.Bsize)
++	if next < 1 || available < floor || uint64(next) > available-floor {
++		return ErrSeekableDiskPressure
++	}
++	return nil
++}
+--- /dev/null
++++ b/sdk/cliproxy/executor/seekable_disk_unsupported.go
+@@ -0,0 +1,5 @@
++//go:build !linux && !darwin
++
++package executor
++
++func assertSeekableDiskFree(_ string, _ int64) error { return ErrSeekableDiskPressure }
+--- /dev/null
 +++ b/sdk/cliproxy/executor/seekable_json_shadow.go
 @@ -0,0 +1,228 @@
 +package executor
@@ -1838,57 +2135,6 @@
 +	}()
 +	return pipeReader, body.Size() - (end - start) + int64(len(encoded)), nil
 +}
---- a/sdk/cliproxy/executor/types.go
-+++ b/sdk/cliproxy/executor/types.go
-@@ -98,0 +99,3 @@
-+	// SeekablePayload is present only for a qualified private native replay route.
-+	// Payload then contains bounded routing metadata, never the full history.
-+	SeekablePayload SeekableBody
-@@ -216,0 +220,8 @@
-+	// OriginalSeekableRequest preserves the complete inbound body across auth retries.
-+	OriginalSeekableRequest SeekableBody
-+	SeekableBudget          *SeekableBodyBudget
-+	// Seekable model offsets refer to the validated private body, not Payload.
-+	SeekableModelStart int64
-+	SeekableModelEnd   int64
-+	SeekableShadowJSON []byte
-+	SeekableShadow     SeekableJSONShadow
-@@ -259 +270,2 @@
--	Payload []byte
-+	Payload         []byte
-+	SeekablePayload SeekableBody
---- /dev/null
-+++ b/sdk/cliproxy/executor/seekable_disk_unix.go
-@@ -0,0 +1,21 @@
-+//go:build linux || darwin
-+
-+package executor
-+
-+import (
-+	"fmt"
-+	"syscall"
-+)
-+
-+func assertSeekableDiskFree(directory string, next int64) error {
-+	var info syscall.Statfs_t
-+	if err := syscall.Statfs(directory, &info); err != nil {
-+		return fmt.Errorf("%w: cannot measure private spool storage", ErrSeekableDiskPressure)
-+	}
-+	const floor = uint64(2 << 30)
-+	available := uint64(info.Bavail) * uint64(info.Bsize)
-+	if next < 1 || available < floor || uint64(next) > available-floor {
-+		return ErrSeekableDiskPressure
-+	}
-+	return nil
-+}
---- /dev/null
-+++ b/sdk/cliproxy/executor/seekable_disk_unsupported.go
-@@ -0,0 +1,5 @@
-+//go:build !linux && !darwin
-+
-+package executor
-+
-+func assertSeekableDiskFree(_ string, _ int64) error { return ErrSeekableDiskPressure }
 --- /dev/null
 +++ b/sdk/cliproxy/executor/seekable_parallel_test.go
 @@ -0,0 +1,94 @@
@@ -1986,3 +2232,22 @@
 +		t.Fatalf("large images retained storage: %d/%d", active, reserved)
 +	}
 +}
+--- a/sdk/cliproxy/executor/types.go
++++ b/sdk/cliproxy/executor/types.go
+@@ -98,0 +99,3 @@
++	// SeekablePayload is present only for a qualified private native replay route.
++	// Payload then contains bounded routing metadata, never the full history.
++	SeekablePayload SeekableBody
+@@ -216,0 +220,8 @@
++	// OriginalSeekableRequest preserves the complete inbound body across auth retries.
++	OriginalSeekableRequest SeekableBody
++	SeekableBudget          *SeekableBodyBudget
++	// Seekable model offsets refer to the validated private body, not Payload.
++	SeekableModelStart int64
++	SeekableModelEnd   int64
++	SeekableShadowJSON []byte
++	SeekableShadow     SeekableJSONShadow
+@@ -259 +270,2 @@
+-	Payload []byte
++	Payload         []byte
++	SeekablePayload SeekableBody
