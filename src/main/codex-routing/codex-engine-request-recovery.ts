@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import type { CodexEngineSessions } from './codex-engine-sessions'
 import type { CodexEngineLifecycle } from './codex-engine-lifecycle'
 import type { EngineGrantDescriptor, EngineGrantAccount } from './engine-grant-files'
@@ -12,12 +13,16 @@ type Options = {
   transition(parent: AbortSignal, operation: (signal: AbortSignal) => Promise<void>): Promise<void>
 }
 
+const RESTART_RETRY_DELAY_MS = 1000
+
 /** Restart only after healthy requests drain and the execution host proves engine exit. */
 export class CodexEngineRequestRecovery {
   phase: 'idle' | 'waiting-for-idle' | 'proving-exit' | 'restarting' | 'ready' | 'fenced' = 'idle'
   failureCode: 'idle-wait-cancelled' | 'exit-or-cleanup-unverifiable' | 'restart-failed' | null =
     null
   private active: Promise<void> | undefined
+  private restartPending = false
+  private retryAfter = 0
   private recoveryStartedAt = 0
   private queueTimeoutReported = false
   private readonly waiters = new Set<(error?: Error) => void>()
@@ -35,6 +40,9 @@ export class CodexEngineRequestRecovery {
         this.settleWaiters()
       },
       () => {
+        if (this.restartPending) {
+          this.retryAfter = performance.now() + RESTART_RETRY_DELAY_MS
+        }
         this.failureCode =
           this.phase === 'restarting'
             ? 'restart-failed'
@@ -55,7 +63,8 @@ export class CodexEngineRequestRecovery {
       elapsedMs: Math.round(performance.now() - this.recoveryStartedAt),
       queued: this.waiters.size,
       sessions: this.options.sessions.size,
-      hasHeldRequests: this.options.sessions.hasHeldRequests
+      hasHeldRequests: this.options.sessions.hasHeldRequests,
+      restartPending: this.restartPending
     })
   }
   private settleWaiters(error?: Error): void {
@@ -64,9 +73,16 @@ export class CodexEngineRequestRecovery {
   }
   async waitForReady(signal: AbortSignal, token: string): Promise<void> {
     signal.throwIfAborted()
+    const recovering = this.options.sessions.readRecoveringSessionState(token)
+    if (this.restartPending) {
+      if (recovering === undefined) {
+        return
+      }
+      this.request()
+    }
     if (
       !this.active ||
-      (this.phase === 'waiting-for-idle' && !this.options.sessions.isRecovering(token))
+      (this.phase === 'waiting-for-idle' && !this.restartPending && !recovering)
     ) {
       return
     }
@@ -113,9 +129,13 @@ export class CodexEngineRequestRecovery {
     this.failureCode = null
     this.phase = 'waiting-for-idle'
     this.report('started')
+    const retryDelay = this.retryAfter - performance.now()
+    if (this.restartPending && retryDelay > 0) {
+      await delay(retryDelay, undefined, { signal: this.controller.signal })
+    }
     // Healthy model turns may outlive the short engine-transition deadline.
     await sessions.waitForNonHeldRequests(this.controller.signal)
-    if (!sessions.hasHeldRequests) {
+    if (!this.restartPending && !sessions.hasHeldRequests) {
       this.phase = 'ready'
       return
     }
@@ -123,16 +143,29 @@ export class CodexEngineRequestRecovery {
     this.phase = 'proving-exit'
     await this.options.transition(this.controller.signal, async (signal) => {
       await sessions.waitForNonHeldRequests(signal)
-      if (!sessions.hasHeldRequests) {
+      const held = sessions.hasHeldRequests
+      if (!this.restartPending && !held) {
         this.phase = 'ready'
         return
       }
-      this.phase = 'proving-exit'
-      await lifecycle.stop()
-      await sessions.releaseHeldRequestsAfterEngineExit(signal)
-      this.phase = 'restarting'
-      await lifecycle.start(this.options.connections(), signal, this.options.accounts())
+      const adopted = held ? [] : this.options.connections()
+      if (adopted.length === 0 || !adopted.every((connection) => lifecycle.ready(connection))) {
+        await lifecycle.stop()
+        this.restartPending = true
+        if (held) {
+          await sessions.releaseHeldRequestsAfterEngineExit(signal)
+        }
+        this.phase = 'restarting'
+        const connections = this.options.connections()
+        if (!connections.length) {
+          throw new Error('No verified engine account is connected.')
+        }
+        await lifecycle.start(connections, signal, this.options.accounts())
+      }
+      signal.throwIfAborted()
       sessions.resumeAfterEngineRecovery()
+      this.restartPending = false
+      this.retryAfter = 0
       this.phase = 'ready'
     })
   }

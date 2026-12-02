@@ -33,7 +33,7 @@ export type NativeEngineLaunch = {
   ) => boolean
   prepareQuotaRetry?: (signal: AbortSignal, budget?: CodexTranscriptReadBudget) => Promise<void>
   onAccountSelected?: (binding: NativeEngineSelection) => void
-  initialAssignment?: { ownerKey: string; assertCurrent: () => void }
+  initialAssignment?: Parameters<typeof createCodexPoolTurnSession>[0]['initialAssignment']
 }
 type SessionEntry = {
   launch: NativeEngineLaunch
@@ -138,8 +138,8 @@ export class CodexEngineSessions {
       if (entry.exited) {
         return Promise.resolve()
       }
+      entry.recovering ||= !entry.closed
       entry.closed = true
-      entry.recovering = true
       const held = new Promise<void>((resolve) => {
         releaseWhenExited = resolve
         entry.heldUntilExit.add(resolve)
@@ -223,13 +223,11 @@ export class CodexEngineSessions {
     this.notify()
   }
   assertAccountUnused(accountId: string): void {
-    if (
-      [...this.sessions.values()].some(
-        (entry) =>
-          (!entry.closed || entry.session.activeRequests > 0) &&
-          entry.session.accountId === accountId
-      )
-    ) {
+    const inUse = [...this.sessions.values()].some(
+      ({ closed, session }) =>
+        (!closed || session.activeRequests > 0) && session.accountId === accountId
+    )
+    if (inUse) {
       throw new Error(
         'A native CLI still uses this account. Close it or change its routed account before removing the account.'
       )
@@ -287,8 +285,11 @@ export class CodexEngineSessions {
       check()
     })
   }
-  isRecovering(token: string): boolean {
-    return this.sessions.get(token)?.recovering === true
+  readRecoveringSessionState(token: string): boolean | undefined {
+    const entry = this.sessions.get(token)
+    return entry && !entry.controller.signal.aborted && (!entry.closed || entry.recovering)
+      ? entry.recovering
+      : undefined
   }
   get hasHeldRequests(): boolean {
     return [...this.sessions.values()].some((entry) => entry.heldUntilExit.size > 0)

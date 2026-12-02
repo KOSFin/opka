@@ -19,7 +19,7 @@ function deferred() {
   })
   return { promise, resolve }
 }
-function fixture() {
+function fixture(queueTimeoutMs = 30) {
   const host = engineHostFixture()
   fixtures.push(host)
   const sessions = Reflect.get(host.host, 'sessions')
@@ -33,25 +33,31 @@ function fixture() {
     await drain.promise
     signal.throwIfAborted()
   })
-  vi.spyOn(sessions, 'hasHeldRequests', 'get').mockReturnValue(true)
-  vi.spyOn(sessions, 'isRecovering').mockImplementation((token) => token === 'affected')
-  vi.spyOn(sessions, 'releaseHeldRequestsAfterEngineExit').mockResolvedValue()
+  const held = vi.spyOn(sessions, 'hasHeldRequests', 'get').mockReturnValue(true)
+  const sessionState = vi
+    .spyOn(sessions, 'readRecoveringSessionState')
+    .mockImplementation((token) => token === 'affected')
+  const release = vi.spyOn(sessions, 'releaseHeldRequestsAfterEngineExit').mockResolvedValue()
   const stop = vi.spyOn(lifecycle, 'stop').mockResolvedValue()
   const start = vi.spyOn(lifecycle, 'start').mockResolvedValue()
   const transition = vi.fn(
     (parent: AbortSignal, operation: (signal: AbortSignal) => Promise<void>) =>
       admission.run(parent, operation)
   )
+  const connection = host.host.readConnection(host.a.id)
+  if (!connection) {
+    throw new Error('Synthetic recovery connection is unavailable')
+  }
   const recovery = new CodexEngineRequestRecovery({
-    queueTimeoutMs: 30,
+    queueTimeoutMs,
     sessions,
     lifecycle,
-    connections: () => [],
+    connections: () => [connection],
     accounts: () => [],
     closing: () => false,
     transition
   })
-  return { recovery, drain, admission, wait, stop, start, transition }
+  return { recovery, drain, admission, wait, stop, start, transition, sessionState, held, release }
 }
 
 it('bounds only affected callers while dozens of independent admissions continue through a stuck drain', async () => {
@@ -119,8 +125,9 @@ it('cancels an affected waiter without replaying it or preventing later recovery
   expect(f.start).toHaveBeenCalledOnce()
 })
 
-it('settles queued callers on restart failure and leaves subsequent readiness to host fences', async () => {
+it('settles queued callers on restart failure without spawning a retry for an invalid session', async () => {
   const f = fixture()
+  f.sessionState.mockImplementation((token) => (token === 'affected' ? true : undefined))
   f.start.mockRejectedValue(new Error('Synthetic restart failure'))
   f.recovery.request()
   const queued = f.recovery.waitForReady(new AbortController().signal, 'affected')
@@ -128,8 +135,27 @@ it('settles queued callers on restart failure and leaves subsequent readiness to
   f.drain.resolve()
   await rejected
   expect(f.recovery.failureCode).toBe('restart-failed')
-  await f.recovery.waitForReady(new AbortController().signal, 'independent')
+  await f.recovery.waitForReady(new AbortController().signal, 'invalid')
   expect(f.start).toHaveBeenCalledOnce()
+})
+
+it('retains the need to restart when the drain is cancelled after releasing the held request', async () => {
+  const f = fixture(5000)
+  f.release.mockImplementationOnce(async () => {
+    f.held.mockReturnValue(false)
+    throw new Error('Synthetic idle-wait cancellation after held release')
+  })
+  f.recovery.request()
+  const queued = f.recovery.waitForReady(new AbortController().signal, 'affected')
+  const rejected = expect(queued).rejects.toThrow('remains fenced')
+  f.drain.resolve()
+  await rejected
+  expect(f.start).not.toHaveBeenCalled()
+  await f.recovery.waitForReady(new AbortController().signal, 'independent')
+  expect(f.recovery.phase).toBe('ready')
+  expect(f.stop).toHaveBeenCalledTimes(2)
+  expect(f.start).toHaveBeenCalledOnce()
+  expect(f.release).toHaveBeenCalledOnce()
 })
 
 it('does not stop the engine after shutdown cancels the healthy drain', async () => {

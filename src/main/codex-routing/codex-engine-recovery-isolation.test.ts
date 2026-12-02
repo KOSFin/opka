@@ -145,7 +145,7 @@ it('retains accepted A exactly once while B and 32 independent chats progress, c
 })
 
 it.each(['unverifiable-stop', 'failed-restart'] as const)(
-  'does not forward A or unrelated C after %s',
+  'does not forward more work while the writer exit stays unverifiable after %s',
   async (failure) => {
     let forwarded = 0
     const fixture = engineHostFixture(2000, {
@@ -168,14 +168,20 @@ it.each(['unverifiable-stop', 'failed-restart'] as const)(
     const response = await post(first, 'accepted-A')
     await response.text()
     await vi.waitFor(() => expect(recovery(fixture).phase).toBe('fenced'))
-    for (const launch of [first, third]) {
-      const denied = await post(launch, 'must-not-forward')
+    fixture.stats.stopVerdict = 'unverifiable'
+    const deniedRequests = await Promise.all(
+      [first, third].map((launch) => post(launch, 'must-not-forward'))
+    )
+    for (const denied of deniedRequests) {
       expect(denied.status).toBe(502)
       expect(await denied.text()).toContain('admission/UNCLASSIFIED')
     }
     expect(forwarded).toBe(1)
     expect(first.readActiveRequests()).toBe(failure === 'unverifiable-stop' ? 1 : 0)
     expect(fixture.stats.starts).toBe(failure === 'unverifiable-stop' ? 1 : 2)
+    if (failure === 'failed-restart') {
+      expect(fixture.stats.stopAttempts).toBe(2)
+    }
     expect(fixture.stats.maximum).toBe(1)
   }
 )
@@ -260,44 +266,66 @@ it('rejects C locally if the restart barrier wins after its readiness await, the
   }
 })
 
-it('allows an existing chat after a normal launch repairs a failed runtime with an old recovery phase', async () => {
-  const forwarded: string[] = []
-  const fixture = engineHostFixture(2000, {
-    replay: true,
-    respond: async (_request, response, payload) => {
-      if (
-        !payload ||
-        typeof payload !== 'object' ||
-        !('input' in payload) ||
-        typeof payload.input !== 'string'
-      ) {
-        throw new Error('Missing fixture input')
+it.each(['retained-sessions', 'normal-launch'] as const)(
+  'restores a failed runtime via %s',
+  async (mode) => {
+    const forwarded: string[] = []
+    const fixture = engineHostFixture(2000, {
+      replay: true,
+      respond: async (_request, response, payload) => {
+        if (
+          !payload ||
+          typeof payload !== 'object' ||
+          !('input' in payload) ||
+          typeof payload.input !== 'string'
+        ) {
+          throw new Error('Missing fixture input')
+        }
+        forwarded.push(payload.input)
+        if (payload.input === 'accepted-A') {
+          response.writeHead(502)
+          response.end('ambiguous synthetic provider acceptance')
+        } else {
+          complete(response)
+        }
+        return true
       }
-      forwarded.push(payload.input)
-      if (payload.input === 'accepted-A') {
-        response.writeHead(502)
-        response.end('ambiguous synthetic provider acceptance')
-      } else {
-        complete(response)
-      }
-      return true
+    })
+    fixtures.push(fixture)
+    const first = await fixture.launch('A'),
+      third = await fixture.launch('C')
+    fixture.stats.failAfterSpawn = true
+    const failure = await post(first, 'accepted-A')
+    await failure.text()
+    await vi.waitFor(() => expect(recovery(fixture).phase).toBe('fenced'))
+    expect(recovery(fixture).failureCode).toBe('restart-failed')
+    expect(first.readActiveRequests()).toBe(0)
+    expect(fixture.stats.starts).toBe(2)
+    fixture.stats.failAfterSpawn = false
+    const unknown = { ...third, baseUrl: third.baseUrl.replace(third.routingKey, 'a'.repeat(64)) }
+    const denied = await post(unknown, 'unknown-session')
+    expect(denied.status).toBe(502)
+    await denied.text()
+    expect(fixture.stats.starts).toBe(2)
+    if (mode === 'normal-launch') {
+      first.close('exited')
+      await fixture.launch('replacement')
+      expect(recovery(fixture).phase).toBe('fenced')
     }
-  })
-  fixtures.push(fixture)
-  const first = await fixture.launch('A'),
-    third = await fixture.launch('C')
-  fixture.stats.failAfterSpawn = true
-  const failure = await post(first, 'accepted-A')
-  await failure.text()
-  await vi.waitFor(() => expect(recovery(fixture).phase).toBe('fenced'))
-  expect(first.readActiveRequests()).toBe(0)
-  fixture.stats.failAfterSpawn = false
-  first.close('exited')
-  await fixture.launch('replacement')
-  expect(recovery(fixture).phase).toBe('fenced')
-  const continued = await post(third, 'retained-C-history')
-  expect(continued.status).toBe(200)
-  await continued.text()
-  expect(forwarded).toEqual(['accepted-A', 'retained-C-history'])
-  expect(fixture.stats.maximum).toBe(1)
-})
+    const requests = [post(third, 'retained-C-history')]
+    if (mode === 'retained-sessions') {
+      requests.push(post(first, 'next-A-turn'))
+    }
+    for (const continued of await Promise.all(requests)) {
+      expect(continued.status).toBe(200)
+      await continued.text()
+    }
+    expect(recovery(fixture).phase).toBe('ready')
+    expect(forwarded[0]).toBe('accepted-A')
+    expect(forwarded.slice(1).sort()).toEqual(
+      mode === 'normal-launch' ? ['retained-C-history'] : ['next-A-turn', 'retained-C-history']
+    )
+    expect(fixture.stats.starts).toBe(3)
+    expect(fixture.stats.maximum).toBe(1)
+  }
+)

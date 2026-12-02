@@ -128,11 +128,6 @@ export async function prepareNativeCodexRoutingLaunch(
   let transport: Awaited<ReturnType<typeof prepareRuntimeCodexNativeLaunch>> = null
   let notifyRelease = () => {}
   try {
-    if (automatic && previous && !host.readConnection(previous.accountId)) {
-      throw new Error(
-        'Connect the existing native account to routing before its assignment can be handed off.'
-      )
-    }
     if (
       automatic &&
       (!policy ||
@@ -166,7 +161,6 @@ export async function prepareNativeCodexRoutingLaunch(
       launchId: params.launchId,
       accountId,
       poolId: automatic ? policy?.id : undefined,
-      initialAccountId: previous?.accountId,
       ownerPrefix: `native-cli:${params.launchId}`,
       canSwitch: () => sessionAuthority.boundary(boundary.snapshot()).canSwitch(),
       readBoundary: (nextTurn) => {
@@ -187,6 +181,7 @@ export async function prepareNativeCodexRoutingLaunch(
         previous && automatic
           ? {
               ownerKey: previous.ownerKey,
+              accountId: previous.accountId,
               assertCurrent: () => {
                 const current = readOwner()
                 const assignment = runtime

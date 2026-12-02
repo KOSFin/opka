@@ -10,6 +10,7 @@ import type { OrchestrationDb } from '../runtime/orchestration/db/orchestration-
 import { acquireAccountPoolAssignmentInTransaction } from '../runtime/orchestration/db/account-pool-assignments'
 import {
   isAccountPoolMemberHealthy,
+  selectAccountPoolBootstrapMember,
   selectAccountPoolRotationMember
 } from '../runtime/account-pool-rotation-policy'
 
@@ -41,7 +42,7 @@ export function createCodexPoolTurnSession(args: {
     canSwitch: () => boolean
     onBoundaryAccepted: () => void
   }
-  initialAssignment?: { ownerKey: string; assertCurrent: () => void }
+  initialAssignment?: { ownerKey: string; accountId: string; assertCurrent: () => void }
   ownerPrefix: string
   assignmentScope?: NativeAccountPoolScope
 }) {
@@ -117,25 +118,28 @@ export function createCodexPoolTurnSession(args: {
     const db = args.db.db
     db.exec('BEGIN IMMEDIATE')
     try {
-      initialAssignment?.assertCurrent()
-      if (initialAssignment) {
-        args.db.releaseAccountPoolAssignment(initialAssignment.ownerKey)
-      }
       releaseAssignment()
-      const rotate =
+      const admission = { policy, candidates: state.candidates }
+      let selected
+      if (initialAssignment) {
+        initialAssignment.assertCurrent()
+        args.db.releaseAccountPoolAssignment(initialAssignment.ownerKey)
+        selected = selectAccountPoolBootstrapMember(db, admission, initialAssignment.accountId)
+      } else if (
         binding?.accountId &&
         binding.policy?.id === policy.id &&
         binding.policy.revision === policy.revision
-          ? selectAccountPoolRotationMember(
-              db,
-              { policy, candidates: state.candidates },
-              binding.accountId
-            )
-          : undefined
+      ) {
+        selected = selectAccountPoolRotationMember(db, admission, binding.accountId)
+      }
+      const selectedAccountId = selected?.id
       const assignment = acquireAccountPoolAssignmentInTransaction(db, {
         ownerKey: args.assignmentScope?.nextOwnerKey() ?? `${args.ownerPrefix}:${randomUUID()}`,
-        policy: rotate
-          ? { ...policy, members: policy.members.filter((entry) => entry.accountId === rotate.id) }
+        policy: selectedAccountId
+          ? {
+              ...policy,
+              members: policy.members.filter((entry) => entry.accountId === selectedAccountId)
+            }
           : policy,
         candidates: state.candidates
       })

@@ -197,54 +197,54 @@ export function ProjectTaskDelegationControls({
   }
 
   const grant = policy?.grant
-  const expired =
-    grant !== null &&
-    grant !== undefined &&
-    grant.expiresAt !== null &&
-    grant.expiresAt <= observedAt
+  const expiresAt = grant?.expiresAt ?? null
+  const expired = expiresAt !== null && expiresAt <= observedAt
+  const projectAgents = grant?.schema === 2
   return (
     <section className="space-y-3 border-t pt-4" aria-label="Project task approval mode">
-      <div>
-        <h3 className="text-sm font-medium">Task approval</h3>
-        <p className="text-xs text-muted-foreground">
-          Choose whether verified agents on this project can make task decisions. You can return to
-          manual approval at any time.
-        </p>
-      </div>
+      <h3 className="text-sm font-medium">Task approval</h3>
       <p aria-live="polite" className="text-sm">
         {!client || supported === false
-          ? 'Manual · delegated controls unavailable on this host'
+          ? 'Manual approval required on this host'
           : reading
-            ? 'Checking host policy…'
+            ? 'Checking approval mode…'
             : !policy
-              ? 'Manual · host policy unavailable'
-              : grant && !expired
-                ? `${grant.schema === 2 ? 'Agents allowed' : 'Delegated policy'} · generation ${policy.generation}`
-                : grant
-                  ? `Manual review required · grant expired at generation ${policy.generation}`
-                  : `Manual · generation ${policy.generation}`}
+              ? 'Approval status unavailable'
+              : projectAgents
+                ? 'Project agents allowed'
+                : expired
+                  ? 'Manual approval required · previous permission expired'
+                  : grant
+                    ? 'Selected agent allowed'
+                    : 'Manual approval required'}
       </p>
-      {grant ? (
+      {projectAgents ? (
+        <p className="text-xs text-muted-foreground">
+          Verified agents can approve plans and make review decisions in this project, including for
+          new tasks. This stays on until you switch to manual approval.
+        </p>
+      ) : grant?.schema === 1 && !expired ? (
         <p className="break-words text-xs text-muted-foreground">
-          {grant.schema === 2 ? 'Verified project agents' : grant.actorAddress} ·{' '}
-          {grant.expiresAt === null
-            ? 'until revoked'
-            : `expires ${new Date(grant.expiresAt).toLocaleString()}`}
+          {grant.actorAddress} · expires {new Date(grant.expiresAt).toLocaleString()}
         </p>
       ) : null}
       {supported && policy ? (
         <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => void begin('delegate')}>
-            Allow agents…
-          </Button>
-          <Button variant="outline" disabled={busy || !grant} onClick={() => void begin('manual')}>
-            Manual approval…
-          </Button>
+          {!projectAgents ? (
+            <Button disabled={busy} onClick={() => void begin('delegate')}>
+              Allow project agents…
+            </Button>
+          ) : null}
+          {grant ? (
+            <Button variant="outline" disabled={busy} onClick={() => void begin('manual')}>
+              Switch to manual approval…
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {client && supported !== false ? (
         <Button variant="ghost" disabled={busy || reading} onClick={() => void read(client)}>
-          Refresh policy
+          Refresh approval status
         </Button>
       ) : null}
       {error ? (
@@ -259,33 +259,21 @@ export function ProjectTaskDelegationControls({
               {proposal?.grant ? 'Allow project agents' : 'Return to manual approval'}
             </DialogTitle>
             <DialogDescription>
-              Confirm this project policy on the owning host. A reserved worker may still finish
-              after revocation.
+              {proposal?.grant
+                ? 'This permission applies to the selected project.'
+                : 'Agents will need manual approval for new decisions. Already reserved work may finish.'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 break-all text-sm">
             <p>Host: {project?.hostLabel ?? client?.executionHostId}</p>
             <p>Project: {project?.name ?? 'Selected project'}</p>
             <p>Root: {proposal?.grant?.binding.root ?? grant?.binding.root}</p>
-            <p>
-              Source revision:{' '}
-              {proposal?.grant?.binding.configRevision ?? grant?.binding.configRevision}
-            </p>
-            <p>Generation: {proposal ? proposal.expectedGeneration + 1 : ''}</p>
             {proposal?.grant ? (
-              <>
-                <p>Agents: verified agent sessions and terminals on this project</p>
-                <p>Actions: task plan, changes, integration, and result decisions</p>
-                <p>
-                  Duration:{' '}
-                  {proposal.grant.expiresAt === null
-                    ? 'Until revoked'
-                    : new Date(proposal.grant.expiresAt).toLocaleString()}
-                </p>
-              </>
-            ) : (
-              <p>New delegated admissions and acceptance will stop.</p>
-            )}
+              <p>
+                Verified agents can approve plans and make review decisions for new and existing
+                tasks. This stays on until you switch to manual approval.
+              </p>
+            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" disabled={busy} onClick={() => setProposal(null)}>

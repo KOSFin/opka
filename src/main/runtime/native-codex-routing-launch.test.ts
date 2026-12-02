@@ -17,6 +17,7 @@ import {
 import { prepareNativeCodexRoutingLaunch } from './native-codex-routing-launch'
 import { preparePtyAccountPoolLaunch } from '../ipc/pty/account-pool-launch'
 import { NATIVE_CLI_INITIAL_ASSIGNMENT_ENV } from '../../shared/native-cli-account-launch'
+import { usageAccountProvenance } from '../../shared/usage-account-provenance'
 
 const routingHooks = nativeRoutingHooks()
 const fixtures: Awaited<ReturnType<typeof nativeRoutingFixture>>[] = []
@@ -92,6 +93,8 @@ it('atomically hands off the exact one-hop PTY admission then reads live full po
   }
   policy.revision++
   policy.members[0].state = 'disabled'
+  expect((await nativePlanTurn(plan)).status).toBe(200)
+  expect(f.db.listAccountPoolAssignments()[0].accountId).toBe(f.a.id)
   expect((await nativePlanTurn(plan, '2')).status).toBe(200)
   expect(f.db.listAccountPoolAssignments()[0].accountId).toBe(f.b.id)
   expect(f.hostAdapters.subscribeToPtyExit).toHaveBeenCalledTimes(2)
@@ -148,9 +151,13 @@ it('does not transfer another legacy admission without the exact one-hop owner p
 it('preserves custom provider selection and manual native fallback without provisioning', async () => {
   const f = await fixture()
   routingHooks.provider.mockResolvedValue('custom-provider')
+  removeEngineGrantConnection(join(f.directory, 'codex-routing'), f.a.id)
   expect(
     await prepareNativeCodexRoutingLaunch(f.runtime, request, f.settings.accountPools?.[0])
   ).toBeNull()
+  const pinned = await prepareNativeCliAccountLaunch(f.runtime, { ...request, accountId: f.a.id })
+  expect(pinned.accountId).toBe(f.a.id)
+  expect(pinned.codexConfigOverrides).toBeUndefined()
   expect(f.stats.provisions).toBe(0)
   routingHooks.provider.mockResolvedValue('openai')
   f.settings.accountPools = []
@@ -179,9 +186,10 @@ it('fails before provisioning for unsupported gateway or absent verified pool gr
   for (const account of [f.a, f.b]) {
     rmSync(join(f.directory, 'codex-routing', 'connections', account.id, 'connection.json'))
   }
-  await expect(prepareNativeCliAccountLaunch(f.runtime, request)).rejects.toThrow(
-    /Connect.*pool account/
-  )
+  await expect(prepareNativeCliAccountLaunch(f.runtime, request)).rejects.toMatchObject({
+    code: 'native_cli_accounts_not_connected',
+    message: expect.stringMatching(/Connect.*pool account/)
+  })
   expect(f.stats.provisions).toBe(0)
   expect(f.db.listAccountPoolAssignments()).toEqual([])
 })
@@ -216,6 +224,100 @@ it('records complete quota rejection without rebinding when canonical descendant
     ptyId: 'pty-native'
   })
   expect(f.hostAdapters.subscribeToPtyExit).toHaveBeenCalledTimes(1)
+})
+
+it.each(['before launch', 'before first request', 'quota exhausted before first request'])(
+  'replaces a verified PTY bootstrap lease when its account is ineligible %s',
+  async (change) => {
+    const f = await fixture()
+    f.plans.add(nativeLaunchId)
+    const disconnect = () => removeEngineGrantConnection(join(f.directory, 'codex-routing'), f.a.id)
+    if (change === 'before launch') {
+      disconnect()
+    }
+    const original = preparePtyAccountPoolLaunch({
+      runtime: f.runtime,
+      agent: 'codex',
+      adopted: false,
+      resume: false,
+      wsl: false
+    })
+    if (!original) {
+      throw new Error('Missing original synthetic PTY admission')
+    }
+    expect(original.assignment.accountId).toBe(f.a.id)
+    const env = await original.prepareEnv()
+    original.bind('pty-native', false, false, 'incarnation-native')
+    const plan = await prepareNativeCliAccountLaunch(f.runtime, {
+      ...request,
+      accountId: original.assignment.accountId,
+      initialAssignmentOwnerKey: env[NATIVE_CLI_INITIAL_ASSIGNMENT_ENV]
+    })
+    if (change === 'before first request') {
+      disconnect()
+    } else if (change === 'quota exhausted before first request') {
+      f.snapshot.rateLimits.codex = {
+        provider: 'codex',
+        status: 'unavailable',
+        session: null,
+        weekly: null,
+        updatedAt: 0,
+        error: 'Synthetic quota exhaustion',
+        usageMetadata: {
+          authProvenance: usageAccountProvenance('host', f.a.id),
+          confirmedProviderFailure: {
+            kind: 'quota-exhausted',
+            code: 'usage_limit_reached',
+            observedAt: Date.now(),
+            quotaIdentity: f.a.providerAccountId
+          }
+        }
+      }
+    }
+    expect(f.db.listAccountPoolAssignments().map((row) => row.ownerKey)).toEqual([
+      original.assignment.ownerKey
+    ])
+    expect((await nativePlanTurn(plan)).status).toBe(200)
+    expect(f.stats.models).toHaveLength(1)
+    const assignments = f.db.listAccountPoolAssignments()
+    expect(assignments).toHaveLength(1)
+    expect(assignments[0]).toMatchObject({ accountId: f.b.id, ptyId: 'pty-native' })
+    expect(assignments[0].ownerKey).not.toBe(original.assignment.ownerKey)
+  }
+)
+
+it('refuses an all-disconnected pool without adding a routed reservation', async () => {
+  const f = await fixture()
+  for (const account of [f.a, f.b]) {
+    removeEngineGrantConnection(join(f.directory, 'codex-routing'), account.id)
+  }
+  const original = preparePtyAccountPoolLaunch({
+    runtime: f.runtime,
+    agent: 'codex',
+    adopted: false,
+    resume: false,
+    wsl: false
+  })
+  if (!original) {
+    throw new Error('Missing original synthetic PTY admission')
+  }
+  original.bind('pty-native', false, false, 'incarnation-native')
+  await expect(
+    prepareNativeCliAccountLaunch(f.runtime, {
+      ...request,
+      accountId: original.assignment.accountId,
+      initialAssignmentOwnerKey: original.assignment.ownerKey
+    })
+  ).rejects.toMatchObject({ code: 'native_cli_accounts_not_connected' })
+  expect(f.stats.provisions).toBe(0)
+  expect(f.stats.models).toEqual([])
+  expect(f.db.listAccountPoolAssignments().map((row) => row.ownerKey)).toEqual([
+    original.assignment.ownerKey
+  ])
+  for (const exit of f.exits) {
+    exit()
+  }
+  expect(f.db.listAccountPoolAssignments()).toEqual([])
 })
 
 it('chooses connected B over higher-priority native-roster-ready A without an engine connection', async () => {

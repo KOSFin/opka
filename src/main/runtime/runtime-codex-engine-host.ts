@@ -43,10 +43,7 @@ type Entry = {
   options: RuntimeCodexEngineInstallOptions
   host?: CodexEngineHost
   history: NativeCodexHistoryLedger
-  selections: Map<
-    string,
-    { accountId?: string; poolId?: string; initialAccountId?: string; initialPending: boolean }
-  >
+  selections: Map<string, { accountId?: string; poolId?: string; initialPending: boolean }>
 }
 const hosts = new WeakMap<object, Entry>()
 
@@ -150,14 +147,8 @@ export function getRuntimeCodexEngineHost(runtime: Runtime): CodexEngineHost | n
           ? getAccountPoolPolicy(runtime, context.poolId)
           : getDefaultAccountPool(runtime, 'codex')
       const policy =
-        context.initialPending && context.initialAccountId && savedPolicy
-          ? {
-              ...savedPolicy,
-              applyToNewWork: true,
-              members: savedPolicy.members.filter(
-                (member) => member.accountId === context.initialAccountId
-              )
-            }
+        context.initialPending && savedPolicy
+          ? { ...savedPolicy, applyToNewWork: true }
           : savedPolicy
       return {
         policy,
@@ -175,7 +166,7 @@ export function peekRuntimeCodexEngineHost(runtime: object): CodexEngineHost | n
 }
 export async function prepareRuntimeCodexNativeLaunch(
   runtime: Runtime,
-  launch: NativeEngineLaunch & { accountId?: string; poolId?: string; initialAccountId?: string }
+  launch: NativeEngineLaunch & { accountId?: string; poolId?: string }
 ) {
   const entry = hosts.get(runtime)
   const host = getRuntimeCodexEngineHost(runtime)
@@ -188,7 +179,6 @@ export async function prepareRuntimeCodexNativeLaunch(
   const context = {
     accountId: launch.accountId,
     poolId: launch.poolId,
-    initialAccountId: launch.initialAccountId,
     initialPending: Boolean(launch.initialAssignment)
   }
   entry.selections.set(launch.launchId, context)
