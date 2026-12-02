@@ -221,6 +221,7 @@ export const SQLITE_TABLE_DISPOSITIONS: Record<string, WslMoveFieldDisposition> 
         'project_task_events',
         'account_pool_assignments',
         'account_pool_pty_bindings',
+        'account_pool_bootstrap_bindings',
         'account_pool_replacement_claims',
         'account_pool_native_epochs',
         'account_pool_native_scopes'
