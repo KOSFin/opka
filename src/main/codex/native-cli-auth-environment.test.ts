@@ -30,14 +30,20 @@ it('honors an explicit native CLI profile without rewriting config', async () =>
   expect(await nativeCodexAuthEnvToDelete(home, 'custom')).toEqual([])
 })
 
-it('reads the qualified native separate profile file without changing legacy profile behavior', async () => {
-  await writeFile(join(home, 'native.config.toml'), 'model_provider="custom"\n')
-  expect(await readNativeCodexModelProvider(home, 'native', undefined, '0.166.0')).toBe('custom')
-  expect(await readNativeCodexModelProvider(home, 'native', 'openai', '0.166.0')).toBe('openai')
-})
-it('refuses unsupported legacy selectors under the qualified new native loader', async () => {
-  await writeFile(join(home, 'config.toml'), 'profile="native"\n')
-  await expect(readNativeCodexModelProvider(home, undefined, undefined, '0.166.0')).rejects.toThrow(
-    'separate named profile'
-  )
-})
+it.each(['0.166.0', '0.172.0'])(
+  'reads separate profile files for qualified native %s',
+  async (version) => {
+    await writeFile(join(home, 'native.config.toml'), 'model_provider="custom"\n')
+    expect(await readNativeCodexModelProvider(home, 'native', undefined, version)).toBe('custom')
+    expect(await readNativeCodexModelProvider(home, 'native', 'openai', version)).toBe('openai')
+  }
+)
+it.each(['0.166.0', '0.172.0'])(
+  'refuses legacy selectors for qualified native %s',
+  async (version) => {
+    await writeFile(join(home, 'config.toml'), 'profile="native"\n')
+    await expect(readNativeCodexModelProvider(home, undefined, undefined, version)).rejects.toThrow(
+      'separate named profile'
+    )
+  }
+)

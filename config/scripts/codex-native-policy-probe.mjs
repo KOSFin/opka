@@ -1,5 +1,6 @@
 import {
   readNativeProbeInputs,
+  recordNativeProbeProvider,
   assertSyntheticOpenAiProviderAbsent,
   nativeProbeRoutingPlan
 } from './codex-native-probe-configuration.mjs'
@@ -29,7 +30,7 @@ import { once } from 'node:events'
 import { spawnProcess } from '@orca/process-host'
 import { redactTranscript } from './pty-transcript-secret-scan.mjs'
 
-const { codex, enginePath, output, ptyModule, seekable, engineSha256 } =
+const { codex, enginePath, output, ptyModule, seekable, engineSha256, compatibilityPair } =
   await readNativeProbeInputs(process.argv)
 const check = (value, message) => {
   if (!value) {
@@ -67,6 +68,9 @@ let upstream,
   rateLimits
 let report = {
   ok: false,
+  ...(compatibilityPair
+    ? { compatibilityPair, productionVersionQualified: false, realModelAccessProven: false }
+    : {}),
   scope: execQuota
     ? 'actual external native exec; production front/session/engine and owned-cap trusted-HOME transcript source; no PTY'
     : 'ordinary pinned native PTY; production front/session/engine and authentic hook ingestion; synthetic account and PTY owner fixture'
@@ -394,42 +398,27 @@ try {
     workspace,
     frontPort,
     knownModel: vision || compactMode || encryptedModel || approval || cancelMode || resumeMode,
-    catalogPath
+    catalogPath,
+    compatibilityPair
   })
   if (process.argv.includes('--expired-auth-trap') || builtinOpenai) {
     const { createNativeProbeAuthTrap } = await import('./codex-native-probe-auth-trap.mjs')
     authTrap = await createNativeProbeAuthTrap(home, report, builtinOpenai ? gateway.apiKey : null)
   }
-  await (
+  const { prepareNativeProbeStatusHooks, nativeProbeEnvironment } =
     await import('./codex-native-probe-status-hooks.mjs')
-  ).prepareNativeProbeStatusHooks({ root, home, executable: codex, report })
+  await prepareNativeProbeStatusHooks({ root, home, executable: codex, report })
   const transcript = `${output}.txt`
-  const env = Object.fromEntries(
-    ['PATH', 'LANG']
-      .filter((key) => process.env[key] !== undefined)
-      .map((key) => [key, process.env[key]])
-  )
-  Object.assign(env, {
-    HOME: root,
-    USERPROFILE: root,
-    CODEX_HOME: home,
-    OPKA_SYNTHETIC_FRONT_KEY: native.apiKey,
-    ORCA_CAPTURE_NODE_PTY_MODULE: ptyModule,
-    ...hooks.buildPtyEnv(),
-    ORCA_PANE_KEY: pane,
-    ORCA_TAB_ID: 'synthetic-tab',
-    ORCA_WORKTREE_ID: 'synthetic-workspace',
-    ORCA_AGENT_LAUNCH_TOKEN: randomUUID(),
-    ORCA_BACKGROUND_LAUNCH: '1',
-    CODEX_DISABLE_TELEMETRY: '1',
-    ...authTrap?.env
+  const env = nativeProbeEnvironment({
+    root,
+    home,
+    apiKey: native.apiKey,
+    ptyModule,
+    hooks,
+    pane,
+    authTrap,
+    execQuota
   })
-  if (execQuota) {
-    delete env.ORCA_PANE_KEY
-    delete env.ORCA_TAB_ID
-    delete env.ORCA_WORKTREE_ID
-    delete env.ORCA_AGENT_LAUNCH_TOKEN
-  }
   if (builtinOpenai) {
     await assertSyntheticOpenAiProviderAbsent(home, workspace)
   }
@@ -447,6 +436,7 @@ try {
   if (routingPlan) {
     Object.assign(env, routingPlan.env)
   }
+  await recordNativeProbeProvider({ home, routingPlan, report, compatibilityPair })
   const imagePath = join(workspace, 'synthetic.png')
   if (vision) {
     const { syntheticNativeProbeImage } = await import('./codex-native-probe-image.mjs')
@@ -471,7 +461,8 @@ try {
       workspace,
       transcript,
       codex,
-      imagePath
+      imagePath,
+      model: compatibilityPair?.model
     }),
     env,
     stdio: ['ignore', execQuota ? 'pipe' : 'ignore', 'pipe']
@@ -534,6 +525,12 @@ try {
     )
   }
   const summaries = summarizeNativeProbeRequests(requests)
+  if (compatibilityPair) {
+    check(
+      summaries[0]?.model === compatibilityPair.model,
+      'Selected compatibility model did not reach the synthetic upstream'
+    )
+  }
   report = {
     ...report,
     requests: summaries,

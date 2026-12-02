@@ -170,7 +170,7 @@ export function prepareEngineRuntimeConfig(
               'base-url': syntheticUpstream(auth.upstream),
               'request-retry': 0,
               models: (account
-                ? ['probe', 'probe-a', 'probe-b', 'gpt-6.1-sol', 'gpt-6.1-terra']
+                ? ['probe', 'probe-a', 'probe-b', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-sol']
                 : ['probe']
               ).map((name) => ({
                 name

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, lstat } from 'node:fs/promises'
 import { join, sep } from 'node:path'
@@ -10,6 +11,45 @@ import {
 } from '../../src/main/codex/codex-hook-hash-lookup.ts'
 import { listCodexHooks } from '../../src/main/codex/codex-hook-trust-derivation.ts'
 import { prepareNativeCodexStatusHooks } from '../../src/main/codex-routing/native-codex-status-hooks.ts'
+
+export function nativeProbeEnvironment({
+  root,
+  home,
+  apiKey,
+  ptyModule,
+  hooks,
+  pane,
+  authTrap,
+  execQuota
+}) {
+  const env = Object.fromEntries(
+    ['PATH', 'LANG']
+      .filter((key) => process.env[key] !== undefined)
+      .map((key) => [key, process.env[key]])
+  )
+  Object.assign(env, {
+    HOME: root,
+    USERPROFILE: root,
+    CODEX_HOME: home,
+    OPKA_SYNTHETIC_FRONT_KEY: apiKey,
+    ORCA_CAPTURE_NODE_PTY_MODULE: ptyModule,
+    ...hooks.buildPtyEnv(),
+    ORCA_PANE_KEY: pane,
+    ORCA_TAB_ID: 'synthetic-tab',
+    ORCA_WORKTREE_ID: 'synthetic-workspace',
+    ORCA_AGENT_LAUNCH_TOKEN: randomUUID(),
+    ORCA_BACKGROUND_LAUNCH: '1',
+    CODEX_DISABLE_TELEMETRY: '1',
+    ...authTrap?.env
+  })
+  if (execQuota) {
+    delete env.ORCA_PANE_KEY
+    delete env.ORCA_TAB_ID
+    delete env.ORCA_WORKTREE_ID
+    delete env.ORCA_AGENT_LAUNCH_TOKEN
+  }
+  return env
+}
 
 /** Only the fake probe environment enables lookup; production prep never starts a global sweep. */
 export async function prepareNativeProbeStatusHooks({ root, home, executable, report }) {

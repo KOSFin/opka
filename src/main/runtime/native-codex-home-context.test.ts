@@ -52,6 +52,10 @@ it('requires the actual qualified executable and rejects an unqualified observed
   expect(await qualifyNativeCodexExecutable(process.execPath, f.context)).toMatchObject({
     nativeVersion: '0.166.0'
   })
+  vi.mocked(readAgentCliVersion).mockResolvedValueOnce({ version: '0.172.0' })
+  expect(await qualifyNativeCodexExecutable(process.execPath, f.context)).toMatchObject({
+    nativeVersion: '0.172.0'
+  })
   vi.mocked(readAgentCliVersion).mockResolvedValueOnce({ version: '0.167.0' })
   await expect(qualifyNativeCodexExecutable(process.execPath, f.context)).rejects.toThrow(
     NativeCliControlError

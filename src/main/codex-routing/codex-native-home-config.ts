@@ -2,9 +2,13 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { parse, stringify } from 'smol-toml'
 import { rewriteRelativePathConfigValues } from '../codex/codex-config-path-reference-rewrite'
 import { readNativeHomeInput, nativeHomeDigest } from './codex-native-home-inputs'
+import {
+  isQualifiedNativeCodexVersion,
+  type NativeCodexQualifiedVersion
+} from '../../shared/native-codex-qualified-version'
 
 export type CodexNativeHomeContext = {
-  nativeVersion: '0.166.0'
+  nativeVersion: NativeCodexQualifiedVersion
   profile?: string
   cwd?: string
   providerOverride?: string
@@ -18,7 +22,7 @@ export async function readNativeHomeConfigs(
   context: CodexNativeHomeContext
 ): Promise<{ files: NativeHomeConfig[]; explicitCatalog?: CodexNativeHomeCatalog }> {
   if (
-    context.nativeVersion !== '0.166.0' ||
+    !isQualifiedNativeCodexVersion(context.nativeVersion) ||
     (context.profile && !/^[A-Za-z0-9_-]{1,128}$/.test(context.profile))
   ) {
     throw new Error(
@@ -60,7 +64,7 @@ export async function readNativeHomeConfigs(
         context.profile in config.profiles)
     ) {
       throw new Error(
-        'Native Codex 0.166 requires a separate named profile config file, without a legacy profile selector/table.'
+        'Qualified native Codex requires a separate named profile config file, without a legacy profile selector/table.'
       )
     }
     if (typeof config.model_provider === 'string' && config.model_provider !== 'openai') {

@@ -5,6 +5,10 @@ import { getSystemCodexHomePath } from '../codex/codex-home-paths'
 import { normalizeRuntimePathForComparison } from '../../shared/cross-platform-path'
 import { readCodexNativeHomeSource } from '../codex-routing/codex-native-home'
 import { NativeCliControlError } from '../../shared/native-cli-control-error'
+import {
+  isQualifiedNativeCodexVersion,
+  type NativeCodexQualifiedVersion
+} from '../../shared/native-codex-qualified-version'
 
 export type NativeCodexHomeContext = {
   storageRoot: string
@@ -60,7 +64,7 @@ export async function assertNativeCodexPreferenceHomeUnused(
 export async function qualifyNativeCodexExecutable(
   executable: string | undefined,
   context: NativeCodexHomeContext
-): Promise<{ nativeVersion: '0.166.0'; executable: string }> {
+): Promise<{ nativeVersion: NativeCodexQualifiedVersion; executable: string }> {
   if (!executable || !isAbsolute(executable)) {
     throw new Error('The actual native Codex executable is required.')
   }
@@ -77,7 +81,7 @@ export async function qualifyNativeCodexExecutable(
   const after = await lstat(path)
   context.assertExclusive()
   if (
-    version !== '0.166.0' ||
+    !isQualifiedNativeCodexVersion(version) ||
     before.dev !== after.dev ||
     before.ino !== after.ino ||
     before.size !== after.size ||
@@ -85,5 +89,5 @@ export async function qualifyNativeCodexExecutable(
   ) {
     throw new NativeCliControlError('unsupported')
   }
-  return { nativeVersion: '0.166.0', executable: path }
+  return { nativeVersion: version, executable: path }
 }

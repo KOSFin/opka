@@ -145,6 +145,7 @@ async function prepare(
     : await planNativeHomeResources(sourceHome, options.resourceRoots)
   const next = {
     version: 1 as const,
+    // Keep the compatible HOME format readable by 0.166 rollback runtimes.
     nativeVersion: '0.166.0' as const,
     sourceHome,
     sourcePresent,

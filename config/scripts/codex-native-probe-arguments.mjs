@@ -16,7 +16,8 @@ export function codexNativeProbeArguments({
   workspace,
   transcript,
   codex,
-  imagePath
+  imagePath,
+  model = 'probe-a'
 }) {
   return execQuota
     ? nativeProbeManagedArguments(
@@ -28,7 +29,7 @@ export function codexNativeProbeArguments({
           '-C',
           workspace,
           '-m',
-          'probe-a',
+          model,
           '-s',
           toolQuota ? 'danger-full-access' : 'read-only',
           'Return SYNTHETIC_B_MARKER.'
